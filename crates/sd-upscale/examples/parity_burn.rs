@@ -3,8 +3,8 @@
 //! Reads the exact host-generated inputs written by the `candle-upscale`
 //! `parity_candle` example (`lowres.bin`, `init.bin`, `lrn.bin`, `meta.txt`) and
 //! runs the burn pipeline on byte-identical low-res pixels, initial latents, and
-//! low-res noise, so the two output PNGs differ only in kernel/precision, not in
-//! the random draw. Writes `burn.png` next to the shared inputs.
+//! low-res noise, so the two output PNG files differ only in kernel/precision,
+//! not in the random draw. Writes `burn.png` next to the shared inputs.
 //!
 //!     cargo run --release -p sd-upscale --features cuda --example parity_burn -- <out_dir>
 
@@ -28,8 +28,10 @@ type B = Cuda<f32>;
 fn read_f32(path: &Path) -> Vec<f32> {
     let bytes = std::fs::read(path).expect("read bin");
     bytes
-        .chunks_exact(4)
-        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
         .collect()
 }
 

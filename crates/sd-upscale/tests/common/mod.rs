@@ -46,8 +46,10 @@ pub fn tensor_from<B: Backend, const D: usize>(
     let shape: [usize; D] = view.shape().try_into().expect("rank mismatch");
     let data: Vec<f32> = view
         .data()
-        .chunks_exact(4)
-        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
         .collect();
     Tensor::<B, D>::from_data(TensorData::new(data, shape), device)
 }

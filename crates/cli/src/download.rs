@@ -140,23 +140,25 @@ fn download_file(url: &str, dest: &Path, quiet: bool) -> Result<()> {
 
     let tmp = part_path(dest);
     let mut reader = resp.into_reader();
-    let mut file =
-        fs::File::create(&tmp).with_context(|| format!("create temp {}", tmp.display()))?;
-    let mut buf = vec![0u8; CHUNK];
-    loop {
-        let read = reader.read(&mut buf).context("read response body")?;
-        if read == 0 {
-            break;
+    // The file closes at the end of this block, before the rename publishes it.
+    {
+        let mut file =
+            fs::File::create(&tmp).with_context(|| format!("create temp {}", tmp.display()))?;
+        let mut buf = vec![0u8; CHUNK];
+        loop {
+            let read = reader.read(&mut buf).context("read response body")?;
+            if read == 0 {
+                break;
+            }
+            file.write_all(&buf[..read])
+                .with_context(|| format!("write {}", tmp.display()))?;
+            if let Some(bar) = &bar {
+                bar.inc(read as u64);
+            }
         }
-        file.write_all(&buf[..read])
-            .with_context(|| format!("write {}", tmp.display()))?;
-        if let Some(bar) = &bar {
-            bar.inc(read as u64);
-        }
+        file.flush()
+            .with_context(|| format!("flush {}", tmp.display()))?;
     }
-    file.flush()
-        .with_context(|| format!("flush {}", tmp.display()))?;
-    drop(file);
     fs::rename(&tmp, dest)
         .with_context(|| format!("rename {} -> {}", tmp.display(), dest.display()))?;
     if let Some(bar) = bar {

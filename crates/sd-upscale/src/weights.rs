@@ -48,8 +48,10 @@ pub fn load_embed_bytes<B: Backend>(
         .map_err(|_| "embed must be rank 3".to_string())?;
     let data: Vec<f32> = view
         .data()
-        .chunks_exact(4)
-        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
         .collect();
     Ok(Tensor::from_data(TensorData::new(data, shape), device))
 }
@@ -120,7 +122,7 @@ pub fn load_submodule<B: Backend, M: Module<B>>(
     path: &str,
     prefix: &str,
 ) -> Result<M, String> {
-    let escaped = prefix.replace('.', "\\.");
+    let escaped = prefix.replace('.', r"\.");
     let mut store = SafetensorsStore::from_file(path)
         .with_from_adapter(PyTorchToBurnAdapter)
         .with_key_remapping(format!("^{escaped}"), "")

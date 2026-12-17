@@ -65,41 +65,49 @@ impl AttentionBackend {
         Ok(None)
     }
 
-    #[cfg(feature = "cuda")]
-    fn explicit_flash(device: &Device, dtype: DType) -> Result<Self> {
-        let Some((major, minor)) = flash_capability(device)? else {
-            candle_core::bail!("{BACKEND_ENV}=flash requires a CUDA device")
-        };
-        if !matches!(dtype, DType::F16 | DType::BF16) {
-            candle_core::bail!("{BACKEND_ENV}=flash requires f16 or bf16, got {dtype:?}")
+    cfg_select! {
+        feature = "cuda" => {
+            fn explicit_flash(device: &Device, dtype: DType) -> Result<Self> {
+                let Some((major, minor)) = flash_capability(device)? else {
+                    candle_core::bail!("{BACKEND_ENV}=flash requires a CUDA device")
+                };
+                if !matches!(dtype, DType::F16 | DType::BF16) {
+                    candle_core::bail!("{BACKEND_ENV}=flash requires f16 or bf16, got {dtype:?}")
+                }
+                if major < 8 {
+                    candle_core::bail!(
+                        "{BACKEND_ENV}=flash requires CUDA compute capability 8.0 or newer, got {major}.{minor}"
+                    )
+                }
+                Ok(Self::Flash)
+            }
         }
-        if major < 8 {
-            candle_core::bail!(
-                "{BACKEND_ENV}=flash requires CUDA compute capability 8.0 or newer, got {major}.{minor}"
-            )
+        _ => {
+            fn explicit_flash(_device: &Device, _dtype: DType) -> Result<Self> {
+                candle_core::bail!("{BACKEND_ENV}=flash requires building with the cuda feature")
+            }
         }
-        Ok(Self::Flash)
     }
 
-    #[cfg(not(feature = "cuda"))]
-    fn explicit_flash(_device: &Device, _dtype: DType) -> Result<Self> {
-        candle_core::bail!("{BACKEND_ENV}=flash requires building with the cuda feature")
-    }
-
-    #[cfg(feature = "metal")]
-    fn explicit_metal(device: &Device, dtype: DType) -> Result<Self> {
-        if !matches!(device, Device::Metal(_)) {
-            candle_core::bail!("{BACKEND_ENV}=metal requires a Metal device")
+    cfg_select! {
+        feature = "metal" => {
+            fn explicit_metal(device: &Device, dtype: DType) -> Result<Self> {
+                if !matches!(device, Device::Metal(_)) {
+                    candle_core::bail!("{BACKEND_ENV}=metal requires a Metal device")
+                }
+                if !matches!(dtype, DType::F16 | DType::BF16 | DType::F32) {
+                    candle_core::bail!(
+                        "{BACKEND_ENV}=metal requires f16, bf16, or f32, got {dtype:?}"
+                    )
+                }
+                Ok(Self::Metal)
+            }
         }
-        if !matches!(dtype, DType::F16 | DType::BF16 | DType::F32) {
-            candle_core::bail!("{BACKEND_ENV}=metal requires f16, bf16, or f32, got {dtype:?}")
+        _ => {
+            fn explicit_metal(_device: &Device, _dtype: DType) -> Result<Self> {
+                candle_core::bail!("{BACKEND_ENV}=metal requires building with the metal feature")
+            }
         }
-        Ok(Self::Metal)
-    }
-
-    #[cfg(not(feature = "metal"))]
-    fn explicit_metal(_device: &Device, _dtype: DType) -> Result<Self> {
-        candle_core::bail!("{BACKEND_ENV}=metal requires building with the metal feature")
     }
 
     pub(super) fn name(self) -> &'static str {

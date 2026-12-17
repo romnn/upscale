@@ -1,3 +1,5 @@
+//! Browser frontend: a Leptos app that runs the SD x4 upscaler on WebGPU.
+
 mod app;
 mod gpu;
 mod image_io;
