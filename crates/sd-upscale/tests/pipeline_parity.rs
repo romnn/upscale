@@ -15,7 +15,7 @@
 )]
 mod common;
 
-use common::{rel_l2, tensor_from, test_device, TestBackend as B};
+use common::{TestBackend as B, rel_l2, tensor_from, test_device};
 use safetensors::SafeTensors;
 use sd_upscale::pipeline::Upscaler;
 use sd_upscale::weights::{load_unet, load_vae_decoder};

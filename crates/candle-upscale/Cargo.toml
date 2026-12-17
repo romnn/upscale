@@ -1,8 +1,11 @@
 [package]
 name = "candle-upscale"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
+authors.workspace = true
 license.workspace = true
+readme.workspace = true
+repository.workspace = true
 description = "Multi-model candle image upscaler (SD x4 latent diffusion, with more models to come)."
 publish = false
 

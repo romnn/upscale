@@ -13,10 +13,10 @@
 )]
 mod common;
 
-use common::{rel_l2, tensor_from, test_device, TestBackend as B};
+use common::{TestBackend as B, rel_l2, tensor_from, test_device};
 use safetensors::SafeTensors;
 use sd_upscale::unet::{
-    class_embed_lookup, class_embedding, ResnetBlockTemb, TimestepEmbedding, Transformer2D, Unet,
+    ResnetBlockTemb, TimestepEmbedding, Transformer2D, Unet, class_embed_lookup, class_embedding,
 };
 use sd_upscale::weights::{load_submodule, load_unet};
 

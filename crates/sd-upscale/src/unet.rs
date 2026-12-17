@@ -19,7 +19,7 @@ use burn::tensor::activation::{gelu, silu, softmax};
 use burn::tensor::backend::Backend;
 use burn::tensor::{Int, Tensor, TensorData};
 
-use crate::blocks::{conv3x3, group_norm, Upsample2D};
+use crate::blocks::{Upsample2D, conv3x3, group_norm};
 
 const NORM_EPS: f64 = 1e-5;
 const GROUPS: usize = 32;

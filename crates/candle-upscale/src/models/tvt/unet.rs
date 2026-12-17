@@ -14,14 +14,14 @@
 //! stage count, per-stage head count, class embedding, and cross-attention
 //! pattern, which would make a shared abstraction leaky.
 
-use candle_core::{DType, Device, Module, Result, Tensor, D};
+use candle_core::{D, DType, Device, Module, Result, Tensor};
 use candle_nn::ops::silu;
 use candle_nn::{
-    conv2d, group_norm, layer_norm, linear, linear_no_bias, Conv2d, Conv2dConfig, GroupNorm,
-    LayerNorm, Linear, VarBuilder,
+    Conv2d, Conv2dConfig, GroupNorm, LayerNorm, Linear, VarBuilder, conv2d, group_norm, layer_norm,
+    linear, linear_no_bias,
 };
 
-use crate::common::blocks::{conv3x3, Upsample2D};
+use crate::common::blocks::{Upsample2D, conv3x3};
 
 const NORM_EPS: f64 = 1e-5;
 const GROUPS: usize = 32;

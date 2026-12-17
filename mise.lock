@@ -98,24 +98,52 @@ checksum = "sha256:6920b6f493f0c13a28e32522ccb7efffcc57c8849d887366b19c599dc2238
 url = "https://github.com/est31/cargo-udeps/releases/download/v0.1.61/cargo-udeps-v0.1.61-x86_64-pc-windows-msvc.zip"
 url_api = "https://api.github.com/repos/est31/cargo-udeps/releases/assets/407804338"
 
-[[tools."github:kbknapp/cargo-outdated"]]
-version = "0.19.0"
-backend = "github:kbknapp/cargo-outdated"
+[[tools."github:romnn/ast-grep-rules"]]
+version = "0.1.0"
+backend = "github:romnn/ast-grep-rules"
 
-[tools."github:kbknapp/cargo-outdated"."platforms.linux-x64"]
-checksum = "sha256:648021f279e737e11f4be0f5967ae2a01d4d66f7a2e462a0b24ccd6dd5e6b372"
-url = "https://github.com/kbknapp/cargo-outdated/releases/download/v0.19.0/cargo-outdated-0.19.0-x86_64-unknown-linux-musl.tar.gz"
-url_api = "https://api.github.com/repos/kbknapp/cargo-outdated/releases/assets/396434764"
+[tools."github:romnn/ast-grep-rules"."platforms.linux-x64"]
+checksum = "sha256:501fcc25c94d8684e4974759f143966dcc1ea2f697b622c4b20785f70be12e32"
+url = "https://github.com/romnn/ast-grep-rules/releases/download/v0.1.0/ast-grep-rules.tar.gz"
+url_api = "https://api.github.com/repos/romnn/ast-grep-rules/releases/assets/892838707"
+provenance = "github-attestations"
 
-[tools."github:kbknapp/cargo-outdated"."platforms.macos-arm64"]
-checksum = "sha256:c3a3ca56a748d94fdaa1f208c641685d996ee1c4954cd4fbe358b7c06a2186a5"
-url = "https://github.com/kbknapp/cargo-outdated/releases/download/v0.19.0/cargo-outdated-0.19.0-aarch64-apple-darwin.tar.gz"
-url_api = "https://api.github.com/repos/kbknapp/cargo-outdated/releases/assets/396434761"
+[tools."github:romnn/ast-grep-rules"."platforms.macos-arm64"]
+checksum = "sha256:501fcc25c94d8684e4974759f143966dcc1ea2f697b622c4b20785f70be12e32"
+url = "https://github.com/romnn/ast-grep-rules/releases/download/v0.1.0/ast-grep-rules.tar.gz"
+url_api = "https://api.github.com/repos/romnn/ast-grep-rules/releases/assets/892838707"
+provenance = "github-attestations"
 
-[tools."github:kbknapp/cargo-outdated"."platforms.windows-x64"]
-checksum = "sha256:f2984f27955dbbe8fd3c1714d461d7cb8a1da3cc97f835e44c38215953833dbd"
-url = "https://github.com/kbknapp/cargo-outdated/releases/download/v0.19.0/cargo-outdated-0.19.0-x86_64-pc-windows-msvc.zip"
-url_api = "https://api.github.com/repos/kbknapp/cargo-outdated/releases/assets/396434759"
+[tools."github:romnn/ast-grep-rules"."platforms.windows-x64"]
+checksum = "sha256:501fcc25c94d8684e4974759f143966dcc1ea2f697b622c4b20785f70be12e32"
+url = "https://github.com/romnn/ast-grep-rules/releases/download/v0.1.0/ast-grep-rules.tar.gz"
+url_api = "https://api.github.com/repos/romnn/ast-grep-rules/releases/assets/892838707"
+provenance = "github-attestations"
+
+[[tools."github:romnn/bumpversion"]]
+version = "0.0.14"
+backend = "github:romnn/bumpversion"
+
+[tools."github:romnn/bumpversion".options]
+matching = "bumpversion"
+
+[tools."github:romnn/bumpversion"."platforms.linux-x64"]
+checksum = "sha256:1b21fe9ed8c0d7c0c417c7e546b6e2a81e51b3222b766caefc7bedfbeb0a5332"
+checksum_source = "mise-versions"
+url = "https://github.com/romnn/bumpversion/releases/download/v0.0.14/bumpversion_0.0.14_linux_amd64.tar.gz"
+url_api = "https://api.github.com/repos/romnn/bumpversion/releases/assets/620308754"
+
+[tools."github:romnn/bumpversion"."platforms.macos-arm64"]
+checksum = "sha256:43c453484dbb1b270179a209d4896ed20854d3090cc04f0d239d95261be7c116"
+checksum_source = "mise-versions"
+url = "https://github.com/romnn/bumpversion/releases/download/v0.0.14/bumpversion_0.0.14_darwin_arm64.tar.gz"
+url_api = "https://api.github.com/repos/romnn/bumpversion/releases/assets/620308726"
+
+[tools."github:romnn/bumpversion"."platforms.windows-x64"]
+checksum = "sha256:04cf6dcd59fd4563e6f79489f78fad9e4917edc7e71facf9a653af64297a4c45"
+checksum_source = "mise-versions"
+url = "https://github.com/romnn/bumpversion/releases/download/v0.0.14/bumpversion_0.0.14_windows_amd64.zip"
+url_api = "https://api.github.com/repos/romnn/bumpversion/releases/assets/620308750"
 
 [[tools."github:romnn/cargo-feature-combinations"]]
 version = "0.4.2"
@@ -138,6 +166,28 @@ url_api = "https://api.github.com/repos/romnn/cargo-feature-combinations/release
 checksum = "sha256:34f62d3781305d5104f45ede34bd017e4fe7e267198564e82cbd46f72d063522"
 url = "https://github.com/romnn/cargo-feature-combinations/releases/download/v0.4.2/cargo-fc_0.4.2_windows_amd64.zip"
 url_api = "https://api.github.com/repos/romnn/cargo-feature-combinations/releases/assets/492091521"
+
+[[tools."github:romnn/cooldown"]]
+version = "0.1.5"
+backend = "github:romnn/cooldown"
+
+[tools."github:romnn/cooldown"."platforms.linux-x64"]
+checksum = "sha256:ccfe22c07604c03c1579c04f20cae36197f26eb5959278aec383910ab65861b6"
+checksum_source = "mise-versions"
+url = "https://github.com/romnn/cooldown/releases/download/v0.1.5/cooldown_0.1.5_linux_amd64.tar.gz"
+url_api = "https://api.github.com/repos/romnn/cooldown/releases/assets/892064878"
+
+[tools."github:romnn/cooldown"."platforms.macos-arm64"]
+checksum = "sha256:86b34fc818b7cc13456954a40da287efccb6dac30bae3645eb463296bee9d338"
+checksum_source = "mise-versions"
+url = "https://github.com/romnn/cooldown/releases/download/v0.1.5/cooldown_0.1.5_darwin_arm64.tar.gz"
+url_api = "https://api.github.com/repos/romnn/cooldown/releases/assets/892064747"
+
+[tools."github:romnn/cooldown"."platforms.windows-x64"]
+checksum = "sha256:b28621ac6e31a2d8b3fec32ca682b52e92ed7297a79245c2270775ab3ca1fabe"
+checksum_source = "mise-versions"
+url = "https://github.com/romnn/cooldown/releases/download/v0.1.5/cooldown_0.1.5_windows_amd64.zip"
+url_api = "https://api.github.com/repos/romnn/cooldown/releases/assets/892064751"
 
 [[tools."github:romnn/micromux"]]
 version = "0.1.1"

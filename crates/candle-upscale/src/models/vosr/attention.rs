@@ -9,7 +9,7 @@ use std::ffi::OsStr;
 
 #[cfg(feature = "cuda")]
 use candle_core::Error;
-use candle_core::{DType, Device, Result, Tensor, D};
+use candle_core::{D, DType, Device, Result, Tensor};
 #[cfg(feature = "metal")]
 use candle_nn::ops::sdpa;
 use candle_nn::ops::softmax;

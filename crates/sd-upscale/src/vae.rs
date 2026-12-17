@@ -3,13 +3,13 @@
 //! latents come from the diffusion loop, never from the VAE encoder.
 
 use burn::module::Module;
-use burn::nn::conv::Conv2d;
 use burn::nn::GroupNorm;
+use burn::nn::conv::Conv2d;
+use burn::tensor::Tensor;
 use burn::tensor::activation::silu;
 use burn::tensor::backend::Backend;
-use burn::tensor::Tensor;
 
-use crate::blocks::{conv1x1, conv3x3, group_norm, AttnBlock, ResnetBlock2D, Upsample2D};
+use crate::blocks::{AttnBlock, ResnetBlock2D, Upsample2D, conv1x1, conv3x3, group_norm};
 
 const GROUPS: usize = 32;
 const EPS: f64 = 1e-6;

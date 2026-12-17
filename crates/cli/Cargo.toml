@@ -1,8 +1,11 @@
 [package]
 name = "cli"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
+authors.workspace = true
 license.workspace = true
+readme.workspace = true
+repository.workspace = true
 description = "Native candle-only multi-model image upscaler CLI."
 publish = false
 
@@ -49,13 +52,13 @@ dirs = "6"
 # native backend on the target dependency instead so a plain build gets CUDA on
 # Linux, Metal on macOS, and no unsupported GPU dependency elsewhere.
 [target.'cfg(target_os = "linux")'.dependencies]
-candle-upscale = { path = "../candle-upscale", default-features = false, features = ["cuda"] }
+candle-upscale = { workspace = true, features = ["cuda"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-candle-upscale = { path = "../candle-upscale", default-features = false, features = ["metal"] }
+candle-upscale = { workspace = true, features = ["metal"] }
 
 [target.'cfg(not(any(target_os = "linux", target_os = "macos")))'.dependencies]
-candle-upscale = { path = "../candle-upscale", default-features = false }
+candle-upscale.workspace = true
 
 [features]
 default = ["model-sdx4", "model-vosr", "model-tvt"]

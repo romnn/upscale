@@ -1,7 +1,10 @@
+.DS_Store
+/target/
+/.task/
+.cooldown.lock
 /plan
 /.candle-flash-attn/*
 !/.candle-flash-attn/.gitkeep
-/target
 
 # Golden-tensor test fixtures (~27 MB) are derived artifacts: regenerate with
 # `crates/sd-upscale/python/dump_*_fixture.py`. The parity tests that consume

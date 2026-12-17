@@ -8,8 +8,8 @@
 //! upscaler checkpoint's `scheduler`/`low_res_scheduler` subfolders. See
 //! `tests/scheduler_parity.rs` for the numerical-parity proof.
 
-use burn::tensor::backend::Backend;
 use burn::tensor::Tensor;
+use burn::tensor::backend::Backend;
 
 const NUM_TRAIN_TIMESTEPS: usize = 1000;
 const BETA_START: f64 = 0.0001;

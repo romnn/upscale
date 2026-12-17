@@ -1,47 +1,53 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/SchemaStore/schemastore/refs/heads/master/src/schemas/json/github-workflow.json
 name: test
 on:
-  push: {}
-  workflow_call: {}
-  pull_request:
-    types: [opened, synchronize, reopened, edited]
-  schedule:
-    - cron: "0 8 1 1,6 *"
+    push:
+        branches: [main]
+    workflow_call: {}
+    pull_request:
+        types: [opened, synchronize, reopened]
+
+concurrency:
+    group: test-${{ github.event.pull_request.number || github.run_id }}
+    cancel-in-progress: true
 
 env:
-  MISE_GITHUB_TOKEN: ${{ github.token }}
+    MISE_GITHUB_TOKEN: ${{ github.token }}
+    MISE_AUTO_INSTALL: "0"
+    MISE_HTTP_RETRIES: "12"
 
 jobs:
-  test:
-    name: test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-latest, windows-latest]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v4
-        with:
-          cache: true
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: Test
-        run: task test
-
-  doc-tests:
-    name: doc-tests (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-latest, windows-latest]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v4
-        with:
-          cache: true
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: Doc-tests
-        run: task test:doc
+    test:
+        name: test (${{ matrix.os }})
+        runs-on: ${{ matrix.os }}
+        timeout-minutes: 60
+        strategy:
+            fail-fast: false
+            matrix:
+                os: [ubuntu-24.04, macos-latest, windows-latest]
+        steps:
+            - uses: actions/checkout@v7
+            # Temporary files go on D:, the runner's work disk, instead of C:'s user temp directory.
+            - name: Put temporary files on the D drive
+              if: runner.os == 'Windows'
+              shell: pwsh
+              run: |
+                  "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+                  "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+            - uses: jdx/mise-action@v5
+              with:
+                  auto_update: true
+                  install: false
+                  cache: true
+                  env: false
+            - run: mise install task aqua:nextest-rs/nextest/cargo-nextest
+            - uses: dtolnay/rust-toolchain@stable
+            - uses: Swatinem/rust-cache@v2
+              with:
+                  cache-on-failure: true
+            # The native crates only: the CUDA combinations of the candle crates need a CUDA
+            # toolkit, which the hosted runners lack.
+            - name: Test
+              run: task test
+            - name: Doc-tests
+              run: task test:doc

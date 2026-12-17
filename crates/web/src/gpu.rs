@@ -15,7 +15,7 @@
 use std::cell::Cell;
 
 use burn::backend::wgpu::{
-    graphics::AutoGraphicsApi, init_setup_async, RuntimeOptions, WgpuDevice,
+    RuntimeOptions, WgpuDevice, graphics::AutoGraphicsApi, init_setup_async,
 };
 
 thread_local! {

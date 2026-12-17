@@ -18,8 +18,8 @@
 use std::path::Path;
 use std::time::Instant;
 
-use burn::backend::cuda::CudaDevice;
 use burn::backend::Cuda;
+use burn::backend::cuda::CudaDevice;
 use burn::tensor::{Tensor, TensorData};
 use sd_upscale::pipeline::Upscaler;
 

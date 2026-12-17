@@ -1,8 +1,11 @@
 [package]
 name = "sd-upscale"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
+authors.workspace = true
 license.workspace = true
+readme.workspace = true
+repository.workspace = true
 description = "Stable Diffusion x4 latent-diffusion upscaler, ported to burn (backend-agnostic: CPU / CUDA / wgpu)."
 
 [lints]

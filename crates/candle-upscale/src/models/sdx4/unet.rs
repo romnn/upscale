@@ -6,14 +6,14 @@
 //! `block_out_channels [256,512,512,1024]`, 8 attention heads, v-prediction.
 //! Field names and `VarBuilder` prefixes match the diffusers state dict.
 
-use candle_core::{DType, Device, Module, Result, Tensor, D};
+use candle_core::{D, DType, Device, Module, Result, Tensor};
 use candle_nn::ops::silu;
 use candle_nn::{
-    conv2d, embedding, group_norm, layer_norm, linear, linear_no_bias, Conv2d, Conv2dConfig,
-    Embedding, GroupNorm, LayerNorm, Linear, VarBuilder,
+    Conv2d, Conv2dConfig, Embedding, GroupNorm, LayerNorm, Linear, VarBuilder, conv2d, embedding,
+    group_norm, layer_norm, linear, linear_no_bias,
 };
 
-use crate::common::blocks::{conv3x3, Upsample2D};
+use crate::common::blocks::{Upsample2D, conv3x3};
 
 const NORM_EPS: f64 = 1e-5;
 const GROUPS: usize = 32;

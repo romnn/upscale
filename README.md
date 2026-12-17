@@ -1,5 +1,16 @@
 # upscale — Stable Diffusion x4 upscaler, in your browser, on WebGPU
 
+<p align="center">
+    <a href="https://github.com/romnn/upscale/actions/workflows/test.yaml"
+        ><img
+            alt="test status"
+            src="https://img.shields.io/github/actions/workflow/status/romnn/upscale/test.yaml?branch=main&label=test"
+    /></a>
+    <a href="https://deps.rs/repo/github/romnn/upscale"
+        ><img alt="dependency status" src="https://deps.rs/repo/github/romnn/upscale/status.svg"
+    /></a>
+</p>
+
 An on-device image upscaler: upload an image, get a 4× version, **all inference
 in the browser on WebGPU** — no server, no upload of your image anywhere. The
 model is [`stabilityai/stable-diffusion-x4-upscaler`](https://huggingface.co/stabilityai/stable-diffusion-x4-upscaler)
@@ -37,7 +48,7 @@ crates/web/          Leptos + WASM frontend, wgpu inference, Cache-API model cac
 ## Run the parity tests (on the GPU)
 
 ```bash
-cargo test -p sd-upscale --features wgpu          # ~150× faster than CPU
+cargo test -p sd-upscale --features wgpu -- --include-ignored   # ~150× faster than CPU
 # or --features cuda, or omit for CPU (slow)
 ```
 Needs the model cached locally (the tests default to the HF cache path; override

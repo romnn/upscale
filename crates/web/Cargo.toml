@@ -1,9 +1,15 @@
 [package]
 name = "web"
-version = "0.1.0"
-edition = "2021"
-license = "MIT"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+readme.workspace = true
+repository.workspace = true
 publish = false
+
+[lints]
+workspace = true
 
 # wasm-only crate: excluded from the workspace's `default-members` so native
 # `cargo` never tries to build it (leptos/web-sys/`getrandom` `wasm_js` don't
@@ -21,11 +27,11 @@ wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 
-sd-upscale = { path = "../sd-upscale", features = ["wgpu"] }
+sd-upscale = { workspace = true, features = ["wgpu"] }
 # Only for the `Wgpu`/`WgpuDevice`/async-setup types used directly by
-# `src/gpu.rs` and `src/app.rs` — kept version- and feature-aligned with
-# `sd-upscale`'s own `burn` dependency so both resolve to the same instance.
-burn = { version = "0.21", default-features = false, features = ["wgpu"] }
+# `src/gpu.rs` and `src/app.rs`.
+# The workspace dependency keeps it on `sd-upscale`'s `burn`, so both resolve to the same instance.
+burn = { workspace = true, features = ["wgpu"] }
 
 # `rand`/`getrandom` (pulled in transitively by burn-backend, for the wgpu
 # tuner/rng) needs the `wasm_js` backend feature enabled to compile at all

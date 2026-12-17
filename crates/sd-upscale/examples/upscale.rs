@@ -14,8 +14,8 @@
     clippy::panic,
     reason = "test/example code fails loudly by design"
 )]
-use burn::backend::wgpu::WgpuDevice;
 use burn::backend::Wgpu;
+use burn::backend::wgpu::WgpuDevice;
 use sd_upscale::pipeline::{UpscaleOptions, Upscaler};
 use std::time::Instant;
 

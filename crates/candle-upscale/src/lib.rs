@@ -28,7 +28,7 @@ pub mod models;
 pub use candle_core::{DType, Device};
 pub use device::select_device;
 pub use manifest::WeightFile;
-pub use model::{load_model, LoadConfig, ModelId, Preset, UpscaleModel, UpscaleOptions};
+pub use model::{LoadConfig, ModelId, Preset, UpscaleModel, UpscaleOptions, load_model};
 
 #[cfg(feature = "cuda")]
 pub use device::cuda_device;
