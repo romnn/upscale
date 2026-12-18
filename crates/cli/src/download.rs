@@ -76,7 +76,8 @@ pub fn dir_size(path: &Path) -> u64 {
 ///
 /// # Errors
 /// Fails if the cache dir cannot be created, the HTTP GET fails or returns a
-/// non-200 status, or the streamed bytes cannot be written.
+/// non-200 status, the response declares no `Content-Length` or ends short of
+/// it, or the streamed bytes cannot be written.
 pub fn ensure_weights(model_name: &str, files: &[WeightFile], quiet: bool) -> Result<PathBuf> {
     let root = model_cache_dir(model_name);
     let missing: Vec<&WeightFile> = files
@@ -109,6 +110,11 @@ fn is_present(path: &Path) -> bool {
 /// fully written. HF `resolve` links redirect to a CDN blob; ureq follows those
 /// automatically. A non-200 final status is reported rather than silently
 /// writing an error page to disk.
+///
+/// Only a body that matches its declared `Content-Length` is published.
+/// Without one, the body ends wherever the connection does, so a dropped
+/// connection would read as a complete, truncated weight that every later run
+/// reuses.
 fn download_file(url: &str, dest: &Path, quiet: bool) -> Result<()> {
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)
@@ -123,7 +129,9 @@ fn download_file(url: &str, dest: &Path, quiet: bool) -> Result<()> {
     if resp.status() != StatusCode::OK {
         bail!("server returned HTTP {} (expected 200)", resp.status());
     }
-    let total = resp.body().content_length();
+    let Some(total) = resp.body().content_length() else {
+        bail!("server sent no Content-Length, so a cut-off download could not be detected");
+    };
 
     let name = dest.file_name().map_or_else(
         || dest.display().to_string(),
@@ -142,6 +150,7 @@ fn download_file(url: &str, dest: &Path, quiet: bool) -> Result<()> {
         let mut file =
             fs::File::create(&tmp).with_context(|| format!("create temp {}", tmp.display()))?;
         let mut buf = vec![0u8; CHUNK];
+        let mut received: u64 = 0;
         loop {
             let read = reader.read(&mut buf).context("read response body")?;
             if read == 0 {
@@ -149,9 +158,13 @@ fn download_file(url: &str, dest: &Path, quiet: bool) -> Result<()> {
             }
             file.write_all(&buf[..read])
                 .with_context(|| format!("write {}", tmp.display()))?;
+            received += read as u64;
             if let Some(bar) = &bar {
                 bar.inc(read as u64);
             }
+        }
+        if received != total {
+            bail!("response ended after {received} of {total} bytes");
         }
         file.flush()
             .with_context(|| format!("flush {}", tmp.display()))?;
@@ -173,22 +186,14 @@ fn part_path(dest: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// Per-file download bar: a byte gauge with rate and ETA when the server sent a
-/// `Content-Length`, else a byte-counting spinner. Drawn to stderr (like the
-/// upscale bar) with the same cyan/blue style, the filename in the message.
-fn download_bar(name: &str, total: Option<u64>) -> Result<ProgressBar> {
-    let (bar, template) = match total {
-        Some(total) => (
-            ProgressBar::new(total),
-            "  {msg}  {bar:32.cyan/blue} {bytes:>10}/{total_bytes:<10} {bytes_per_sec:>11} eta {eta}",
-        ),
-        None => (
-            ProgressBar::new_spinner(),
-            "  {msg}  {bytes:>10} {bytes_per_sec:>11} [{elapsed_precise}]",
-        ),
-    };
+/// Per-file download bar: a byte gauge with rate and ETA. Drawn to stderr (like
+/// the upscale bar) with the same cyan/blue style, the filename in the message.
+fn download_bar(name: &str, total: u64) -> Result<ProgressBar> {
+    let bar = ProgressBar::new(total);
     bar.set_style(
-        ProgressStyle::with_template(template)
+        ProgressStyle::with_template(
+            "  {msg}  {bar:32.cyan/blue} {bytes:>10}/{total_bytes:<10} {bytes_per_sec:>11} eta {eta}",
+        )
             .context("build download progress-bar template")?
             .progress_chars("=>-"),
     );
@@ -197,4 +202,67 @@ fn download_bar(name: &str, total: Option<u64>) -> Result<ProgressBar> {
     // first chunk of a large file, which otherwise looks stalled.
     bar.enable_steady_tick(Duration::from_millis(120));
     Ok(bar)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::path::PathBuf;
+    use std::thread;
+
+    use super::{download_file, part_path};
+
+    /// Serve `response` verbatim to one request on a local port, then close the
+    /// connection, and return the URL to fetch.
+    fn serve_once(response: &'static str) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            while reader.read_line(&mut line).unwrap() > 0 && line != "\r\n" {
+                line.clear();
+            }
+            reader.get_mut().write_all(response.as_bytes()).unwrap();
+        });
+        format!("http://{addr}/weights.safetensors")
+    }
+
+    fn scratch_dest(test: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("upscale-download-{test}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("weights.safetensors")
+    }
+
+    #[test]
+    fn publishes_a_body_that_matches_its_content_length() {
+        let url =
+            serve_once("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello");
+        let dest = scratch_dest("complete");
+        download_file(&url, &dest, true).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"hello");
+        assert!(!part_path(&dest).exists());
+    }
+
+    /// A connection that drops mid-body must not leave a cached weight behind.
+    #[test]
+    fn rejects_a_body_cut_short_of_its_content_length() {
+        let url =
+            serve_once("HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\nhello");
+        let dest = scratch_dest("truncated");
+        assert!(download_file(&url, &dest, true).is_err());
+        assert!(!dest.exists());
+    }
+
+    /// A close-delimited body cannot be told apart from a cut-off one.
+    #[test]
+    fn rejects_a_body_without_content_length() {
+        let url = serve_once("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nhello");
+        let dest = scratch_dest("unframed");
+        assert!(download_file(&url, &dest, true).is_err());
+        assert!(!dest.exists());
+    }
 }
