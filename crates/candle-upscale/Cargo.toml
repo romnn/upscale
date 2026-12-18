@@ -18,7 +18,7 @@ workspace = true
 exclude_features = ["default"]
 
 [package.metadata.cargo-fc.target.'cfg(not(target_os = "linux"))']
-exclude_features = { add = ["cuda"] }
+exclude_features = { add = ["cuda", "flash-attn"] }
 
 [package.metadata.cargo-fc.target.'cfg(not(target_os = "macos"))']
 exclude_features = { add = ["metal"] }
@@ -39,7 +39,10 @@ default = ["sdx4", "vosr", "tvt"]
 sdx4 = ["dep:candle-nn"]
 vosr = ["dep:candle-nn"]
 tvt = ["dep:candle-nn"]
-cuda = ["candle-core/cuda", "candle-nn?/cuda", "dep:candle-flash-attn"]
+cuda = ["candle-core/cuda", "candle-nn?/cuda"]
+# FlashAttention kernels for VOSR on CUDA. VOSR is their only user, so the
+# feature turns it on rather than building kernels nothing calls.
+flash-attn = ["cuda", "vosr", "dep:candle-flash-attn"]
 metal = ["candle-core/metal", "candle-nn?/metal"]
 
 [dev-dependencies]
