@@ -95,7 +95,7 @@ fn Workspace() -> impl IntoView {
     let steps = RwSignal::new(20u32);
     let noise_level = RwSignal::new(20i64);
     // Opt-in fp16 weights: ~1 GB download instead of ~2 GB, up-converted to f32
-    // on load so inference is identical. Off by default.
+    // on load, so inference runs in f32 on fp16-rounded weights. Off by default.
     let fp16 = RwSignal::new(false);
 
     let original: RwSignal<Option<ImageBuf>> = RwSignal::new(None);
@@ -295,7 +295,7 @@ fn ModelSettings(model_base_url: RwSignal<String>, fp16: RwSignal<bool>) -> impl
                         prop:checked=move || fp16.get()
                         on:change=move |ev| fp16.set(event_target_checked(&ev))
                     />
-                    " Use fp16 weights (~1 GB download instead of ~2 GB; up-converted to f32 on load, identical output)"
+                    " Use fp16 weights (~1 GB download instead of ~2 GB; up-converted to f32 on load)"
                 </label>
             </div>
         </div>

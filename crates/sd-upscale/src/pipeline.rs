@@ -79,8 +79,8 @@ impl<B: Backend> Upscaler<B> {
     /// embedding from fetched safetensors bytes. Enables real diffusion upscaling.
     ///
     /// Set `half = true` when the UNet/VAE bytes are `*.fp16.safetensors` (~half
-    /// the download); they're up-converted to f32 on load, so inference is
-    /// identical. The embedding is always f32.
+    /// the download); they're up-converted to f32 on load, so inference runs in
+    /// f32 on fp16-rounded weights. The embedding is always f32.
     ///
     /// Takes `unet_bytes`/`vae_bytes` by value and consumes them as it loads (the
     /// UNet first, so its ~1.76 GB frees before the VAE loads). This bounds peak
