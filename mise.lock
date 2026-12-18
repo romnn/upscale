@@ -22,6 +22,28 @@ url = "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_
 url_api = "https://api.github.com/repos/rhysd/actionlint/releases/assets/384924919"
 provenance = "github-attestations"
 
+[[tools."aqua:WebAssembly/binaryen"]]
+version = "130"
+backend = "aqua:WebAssembly/binaryen"
+
+[tools."aqua:WebAssembly/binaryen"."platforms.linux-x64"]
+checksum = "sha256:0a18362361ad05465118cd8eeb72edaeec89de6894bc283576ef4e07aa3babcc"
+checksum_source = "mise-versions"
+url = "https://github.com/WebAssembly/binaryen/releases/download/version_130/binaryen-version_130-x86_64-linux.tar.gz"
+url_api = "https://api.github.com/repos/WebAssembly/binaryen/releases/assets/435610959"
+
+[tools."aqua:WebAssembly/binaryen"."platforms.macos-arm64"]
+checksum = "sha256:79d3ab9f417d9e215f15f598f523d001a7d9ac1e59367e5c869fbdabd1cba72e"
+checksum_source = "mise-versions"
+url = "https://github.com/WebAssembly/binaryen/releases/download/version_130/binaryen-version_130-arm64-macos.tar.gz"
+url_api = "https://api.github.com/repos/WebAssembly/binaryen/releases/assets/435599321"
+
+[tools."aqua:WebAssembly/binaryen"."platforms.windows-x64"]
+checksum = "sha256:cc09c874f4332d00aa32ab72745a9b98c9a172f795762f21d03e70638a3f7f4c"
+checksum_source = "mise-versions"
+url = "https://github.com/WebAssembly/binaryen/releases/download/version_130/binaryen-version_130-x86_64-windows.tar.gz"
+url_api = "https://api.github.com/repos/WebAssembly/binaryen/releases/assets/435606820"
+
 [[tools."aqua:nextest-rs/nextest/cargo-nextest"]]
 version = "0.9.154"
 backend = "aqua:nextest-rs/nextest/cargo-nextest"

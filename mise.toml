@@ -23,6 +23,8 @@ zig = "latest"
 # trunkrs.dev wasm bundler for the web dev loop.
 # Backend-qualified because the bare `trunk` registry name resolves to trunk.io's linter instead.
 "github:trunk-rs/trunk" = "0.21.14"
+# The wasm-opt trunk runs for release builds; older ones reject post-MVP features modern rustc emits.
+"aqua:WebAssembly/binaryen" = "130"
 
 [tools."github:romnn/ast-grep-rules"]
 version = "latest"
