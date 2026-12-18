@@ -6,7 +6,7 @@
 //! so the library stays network- and UI-free.
 
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -76,18 +76,16 @@ pub fn dir_size(path: &Path) -> u64 {
 /// A file there was verified against its digest before it was renamed into
 /// place, so an existing file is reused without hashing it again.
 /// A manifest with new digests gets a new key, so files cached for another
-/// manifest are never reused; once the current files are complete, every other
-/// entry in the model's cache dir is removed.
+/// manifest are never reused.
+/// They stay on disk until `cache clean` removes them.
 /// With `quiet`, no progress bar or notes are drawn.
 ///
 /// # Errors
-/// Fails if the cache dir cannot be created or pruned, the HTTP GET fails or
+/// Fails if the cache dir cannot be created, the HTTP GET fails or
 /// returns an error status, a downloaded file does not hash to its manifest
 /// digest, or the streamed bytes cannot be written.
 pub fn ensure_weights(model_name: &str, files: &[WeightFile], quiet: bool) -> Result<PathBuf> {
-    let model_dir = model_cache_dir(model_name);
-    let key = manifest_key(files);
-    let root = model_dir.join(&key);
+    let root = model_cache_dir(model_name).join(manifest_key(files));
     let missing: Vec<&WeightFile> = files
         .iter()
         .filter(|file| !root.join(file.dest).is_file())
@@ -101,7 +99,6 @@ pub fn ensure_weights(model_name: &str, files: &[WeightFile], quiet: bool) -> Re
         download_file(&agent, file.url, file.sha256, &dest, quiet)
             .with_context(|| format!("download {}", file.url))?;
     }
-    prune_other_versions(&model_dir, &key)?;
     Ok(root)
 }
 
@@ -120,34 +117,14 @@ fn manifest_key(files: &[WeightFile]) -> String {
     key
 }
 
-/// Remove every entry of `model_dir` except the `keep` sub-directory: files
-/// cached for an earlier manifest, which no run reads again.
-fn prune_other_versions(model_dir: &Path, keep: &str) -> Result<()> {
-    let entries =
-        fs::read_dir(model_dir).with_context(|| format!("read {}", model_dir.display()))?;
-    for entry in entries {
-        let entry = entry.with_context(|| format!("read {}", model_dir.display()))?;
-        if entry.file_name() == keep {
-            continue;
-        }
-        let path = entry.path();
-        let removed = if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-            fs::remove_dir_all(&path)
-        } else {
-            fs::remove_file(&path)
-        };
-        removed.with_context(|| format!("remove stale cache entry {}", path.display()))?;
-    }
-    Ok(())
-}
-
 /// Stream `url` to `dest` and keep it only if its content hashes to `sha256`.
 ///
 /// The body goes to a uniquely named temp file beside `dest`, so concurrent
 /// downloads never share scratch space, and is renamed onto `dest` only after
 /// its digest matches.
-/// The rename is atomic on the same filesystem, so `dest` only ever exists as
-/// the verified file; a cut-off, corrupted or otherwise wrong body is deleted.
+/// The rename is atomic on the same filesystem and never replaces an existing
+/// file, so `dest` only ever exists as the verified file; a cut-off, corrupted
+/// or otherwise wrong body is deleted.
 /// HF `resolve` links redirect to a CDN blob; ureq follows those automatically.
 fn download_file(agent: &Agent, url: &str, sha256: &str, dest: &Path, quiet: bool) -> Result<()> {
     let dir = dest
@@ -193,8 +170,20 @@ fn download_file(agent: &Agent, url: &str, sha256: &str, dest: &Path, quiet: boo
     if actual != sha256 {
         bail!("downloaded content has SHA-256 {actual}, expected {sha256}");
     }
-    tmp.persist(dest)
-        .with_context(|| format!("rename into {}", dest.display()))?;
+    // A power loss after the rename must not leave a short file that the
+    // cache-hit check would accept.
+    tmp.as_file()
+        .sync_all()
+        .with_context(|| format!("sync {}", tmp.path().display()))?;
+    match tmp.persist_noclobber(dest) {
+        Ok(_) => {}
+        // Another run published the same verified file first, and may already
+        // have it open, so keep its copy and drop this one.
+        Err(err) if err.error.kind() == ErrorKind::AlreadyExists && dest.is_file() => {}
+        Err(err) => {
+            return Err(err.error).with_context(|| format!("rename into {}", dest.display()));
+        }
+    }
     if let Some(bar) = bar {
         bar.finish();
     }
@@ -318,6 +307,23 @@ mod tests {
         let url = serve_once(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nhel");
         let (result, dest) = fetch(&url, "truncated");
         assert_rejected_by_digest(result, &dest);
+    }
+
+    /// A file another run already published at the destination is kept, and
+    /// this run's verified copy is dropped.
+    #[test]
+    fn keeps_a_file_another_run_published_first() {
+        let url =
+            serve_once(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello");
+        let dir =
+            std::env::temp_dir().join(format!("upscale-download-published-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("weights.safetensors"), b"hello").unwrap();
+        let (result, dest) = fetch(&url, "published");
+        result.unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"hello");
+        let entries = std::fs::read_dir(dest.parent().unwrap()).unwrap().count();
+        assert_eq!(entries, 1, "the losing run left its temp file behind");
     }
 
     #[test]
