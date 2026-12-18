@@ -13,7 +13,7 @@ tasks:
     # The plain Cargo tasks build the workspace's `default-members`: `web` compiles only for wasm,
     # and the `:fc` tasks cover every package on its configured targets.
     check:
-        desc: "check the native crates"
+        desc: "check the default members"
         cmds:
             - cargo check --all-targets {{.CLI_ARGS}}
 
@@ -23,17 +23,17 @@ tasks:
             - cargo fc check --all-targets {{.CLI_ARGS}}
 
     build:
-        desc: "build the native crates"
+        desc: "build the default members"
         cmds:
             - cargo build --all-targets {{.CLI_ARGS}}
 
     build:release:
-        desc: "build the native crates with optimizations"
+        desc: "build the default members with optimizations"
         cmds:
             - cargo build --all-targets --release {{.CLI_ARGS}}
 
     test:
-        desc: "test the native crates"
+        desc: "test the default members"
         cmds:
             - cargo nextest run -P default --all-targets --no-tests warn {{.CLI_ARGS}}
 
@@ -48,7 +48,7 @@ tasks:
             - cargo test --doc {{.CLI_ARGS}}
 
     lint:
-        desc: "lint the native crates with clippy and ast-grep"
+        desc: "lint the default members with clippy, and everything with ast-grep"
         cmds:
             - cargo lint --all-features {{.CLI_ARGS}}
             - task: lint:ast
