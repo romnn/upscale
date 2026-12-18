@@ -26,10 +26,13 @@ exclude_features = { add = ["metal"] }
 [dependencies]
 # The `cuda` feature turns on GPU kernels; without it candle falls back to CPU,
 # so the crate builds toolkit-free.
-candle-core = { version = "0.11", default-features = false }
+# Held at 0.10: candle 0.11 opens every Metal device with
+# `MTLResidencySetDescriptor`, a macOS 15 class, so on macOS 14
+# `Device::new_metal` panics before `select_device` can fall back to the CPU.
+candle-core = { version = "0.10", default-features = false }
 # Only the models build neural-net layers.
-candle-nn = { version = "0.11", default-features = false, optional = true }
-candle-flash-attn = { version = "0.11", optional = true }
+candle-nn = { version = "0.10", default-features = false, optional = true }
+candle-flash-attn = { version = "0.10", optional = true }
 
 [features]
 default = ["sdx4", "vosr", "tvt"]
