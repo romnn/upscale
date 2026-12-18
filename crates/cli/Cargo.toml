@@ -55,7 +55,9 @@ dirs = "7"
 # Cargo features cannot select different defaults by target. Put the CLI's
 # native backend on the target dependency instead so a plain build gets CUDA
 # with FlashAttention on Linux, Metal on macOS, and no unsupported GPU
-# dependency elsewhere. FlashAttention brings in VOSR, its only user.
+# dependency elsewhere. FlashAttention turns on VOSR, its only user, so a Linux
+# build always includes the VOSR model, even without `model-vosr`; we accept
+# that rather than give up FlashAttention by default.
 [target.'cfg(target_os = "linux")'.dependencies]
 candle-upscale = { workspace = true, features = ["cuda", "flash-attn"] }
 
