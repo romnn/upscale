@@ -13,6 +13,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow, bail};
 use candle_upscale::WeightFile;
 use indicatif::{ProgressBar, ProgressStyle};
+use ureq::http::StatusCode;
 
 /// Read/write buffer for the streaming copy. Large enough that the per-chunk
 /// syscall and progress-bar update overhead is negligible against multi-GB
@@ -116,17 +117,13 @@ fn download_file(url: &str, dest: &Path, quiet: bool) -> Result<()> {
 
     let resp = match ureq::get(url).call() {
         Ok(resp) => resp,
-        Err(ureq::Error::Status(code, resp)) => {
-            bail!("server returned HTTP {code} {}", resp.status_text());
-        }
+        Err(ureq::Error::StatusCode(code)) => bail!("server returned HTTP {code}"),
         Err(err) => return Err(anyhow!(err)).context("request failed"),
     };
-    if resp.status() != 200 {
+    if resp.status() != StatusCode::OK {
         bail!("server returned HTTP {} (expected 200)", resp.status());
     }
-    let total: Option<u64> = resp
-        .header("Content-Length")
-        .and_then(|len| len.parse().ok());
+    let total = resp.body().content_length();
 
     let name = dest.file_name().map_or_else(
         || dest.display().to_string(),
@@ -139,7 +136,7 @@ fn download_file(url: &str, dest: &Path, quiet: bool) -> Result<()> {
     };
 
     let tmp = part_path(dest);
-    let mut reader = resp.into_reader();
+    let mut reader = resp.into_body().into_reader();
     // The file closes at the end of this block, before the rename publishes it.
     {
         let mut file =

@@ -24,13 +24,11 @@ exclude_features = { add = ["cuda"] }
 exclude_features = { add = ["metal"] }
 
 [dependencies]
-# candle 0.10 is what `burn-candle` already locks into this workspace, so pinning
-# it here unifies to a single `candle-core` (one kernel build) rather than a
-# second, duplicate version. The `cuda` feature (default) turns on GPU kernels;
-# without it candle falls back to CPU so the crate builds toolkit-free.
-candle-core = { version = "0.10", default-features = false }
-candle-nn = { version = "0.10", default-features = false }
-candle-flash-attn = { version = "0.10", optional = true }
+# The `cuda` feature turns on GPU kernels; without it candle falls back to CPU,
+# so the crate builds toolkit-free.
+candle-core = { version = "0.11", default-features = false }
+candle-nn = { version = "0.11", default-features = false }
+candle-flash-attn = { version = "0.11", optional = true }
 
 [features]
 default = ["sdx4", "vosr", "tvt"]
