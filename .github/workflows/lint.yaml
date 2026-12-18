@@ -19,6 +19,10 @@ jobs:
     lint:
         runs-on: ubuntu-24.04
         timeout-minutes: 60
+        env:
+            # The runner has no GPU to read a compute capability from, so name the one the
+            # CUDA kernels target: 8.0, the oldest that FlashAttention supports.
+            CUDA_COMPUTE_CAP: "80"
         steps:
             - uses: actions/checkout@v7
             - uses: jdx/mise-action@v5
@@ -40,6 +44,15 @@ jobs:
             - uses: Swatinem/rust-cache@v2
               with:
                   cache-on-failure: true
+            # The Linux CUDA rows compile candle's and FlashAttention's kernels with nvcc.
+            - name: Install the CUDA compiler
+              run: |
+                  keyring="$RUNNER_TEMP/cuda-keyring.deb"
+                  curl -fsSL -o "$keyring" https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/cuda-keyring_1.1-1_all.deb
+                  sudo dpkg -i "$keyring"
+                  sudo apt-get update
+                  sudo apt-get install -y --no-install-recommends cuda-nvcc-13-3
+                  echo /usr/local/cuda-13.3/bin >> "$GITHUB_PATH"
             - name: Audit
               continue-on-error: true
               run: task audit

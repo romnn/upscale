@@ -45,8 +45,8 @@ jobs:
             - uses: Swatinem/rust-cache@v2
               with:
                   cache-on-failure: true
-            # The native crates only: the CUDA combinations of the candle crates need a CUDA
-            # toolkit, which the hosted runners lack.
+            # The native crates only: the CUDA combinations of the candle crates need a GPU to
+            # run on, which the hosted runners lack. The lint job still builds them.
             - name: Test
               run: task test
             - name: Doc-tests
