@@ -18,11 +18,15 @@ env:
 jobs:
     lint:
         runs-on: ubuntu-24.04
-        timeout-minutes: 60
+        # A cold cache compiles FlashAttention's kernels, which takes most of this.
+        timeout-minutes: 120
         env:
             # The runner has no GPU to read a compute capability from, so name the one the
             # CUDA kernels target: 8.0, the oldest that FlashAttention supports.
             CUDA_COMPUTE_CAP: "80"
+            # Each FlashAttention kernel takes gigabytes of memory to compile; more than two
+            # at once run the runner out of memory.
+            CUDAFORGE_THREADS: "2"
         steps:
             - uses: actions/checkout@v7
             - uses: jdx/mise-action@v5
@@ -44,6 +48,8 @@ jobs:
             - uses: Swatinem/rust-cache@v2
               with:
                   cache-on-failure: true
+                  # The compiled FlashAttention kernels, reused while their sources are unchanged.
+                  cache-directories: .candle-flash-attn
             # The Linux CUDA rows compile candle's and FlashAttention's kernels with nvcc.
             - name: Install the CUDA compiler
               run: |
