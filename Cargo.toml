@@ -43,6 +43,12 @@ unsafe_code = "deny"
 unused_must_use = "deny"
 missing_docs = "warn"
 
+[workspace.lints.cargo]
+# Only VOSR uses candle-flash-attn, but Cargo features cannot enable a dependency
+# for `cuda` and `vosr` together, so this lint fails every other CUDA build.
+# `task unused` still audits unused dependencies over maximal feature sets.
+unused_dependencies = "allow"
+
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }
 pedantic = { level = "deny", priority = -1 }
