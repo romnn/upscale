@@ -318,10 +318,11 @@ mod tests {
         let dir =
             std::env::temp_dir().join(format!("upscale-download-published-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("weights.safetensors"), b"hello").unwrap();
+        // Different bytes than the served body, so an overwrite would show.
+        std::fs::write(dir.join("weights.safetensors"), b"first").unwrap();
         let (result, dest) = fetch(&url, "published");
         result.unwrap();
-        assert_eq!(std::fs::read(&dest).unwrap(), b"hello");
+        assert_eq!(std::fs::read(&dest).unwrap(), b"first");
         let entries = std::fs::read_dir(dest.parent().unwrap()).unwrap().count();
         assert_eq!(entries, 1, "the losing run left its temp file behind");
     }
