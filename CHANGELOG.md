@@ -2,5 +2,7 @@
 
 ## Unreleased
 
-- **A weight download cut off mid-transfer is no longer cached.** The CLI now refuses a response
-  without a `Content-Length` or one that ends short of it, and fetches the file again on the next run.
+- **Downloaded weights are verified against pinned digests.** The CLI fetches each weight from a
+  fixed Hugging Face revision and keeps it only when its SHA-256 matches, so a cut-off or corrupted
+  download is never cached. Weights cached by an earlier version are downloaded once more, and the
+  old copies are removed.

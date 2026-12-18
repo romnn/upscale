@@ -1,9 +1,9 @@
 //! First-run download of a model's weights from Hugging Face into a local cache.
 //!
 //! The library ([`candle_upscale::ModelId::manifest`]) only NAMES the upstream
-//! URLs and cache-relative destinations; the blocking HTTP GET, the
-//! `.part`-temp-then-rename, and the per-file progress bar live here so the
-//! library stays network- and UI-free.
+//! URLs, digests and cache-relative destinations; the blocking HTTP GET, the
+//! digest check, the temp-then-rename, and the per-file progress bar live here
+//! so the library stays network- and UI-free.
 
 use std::fs;
 use std::io::{Read, Write};
@@ -13,7 +13,9 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow, bail};
 use candle_upscale::WeightFile;
 use indicatif::{ProgressBar, ProgressStyle};
-use ureq::http::StatusCode;
+use sha2::{Digest, Sha256};
+use tempfile::NamedTempFile;
+use ureq::Agent;
 
 /// Read/write buffer for the streaming copy. Large enough that the per-chunk
 /// syscall and progress-bar update overhead is negligible against multi-GB
@@ -42,7 +44,8 @@ fn models_root() -> PathBuf {
 }
 
 /// The cache sub-directory for a single model's weights (`<models_root>/<name>`),
-/// the download destination root and the target of `cache clean --model`.
+/// which holds one directory per manifest and is the target of
+/// `cache clean --model`.
 pub fn model_cache_dir(model_name: &str) -> PathBuf {
     models_root().join(model_name)
 }
@@ -66,72 +69,98 @@ pub fn dir_size(path: &Path) -> u64 {
 }
 
 /// Ensure every file in `files` exists under the model's cache dir, downloading
-/// any that are missing, and return that cache dir for use as `weights_root`.
+/// any that are missing, and return the directory to use as `weights_root`.
 ///
-/// Each file lands at `<cache_root>/<model_name>/<file.dest>`. An existing,
-/// non-empty file is reused (so a second run does not re-download); a missing
-/// one is streamed to a sibling `.part` temp and atomically renamed on success,
-/// so an interrupted download never leaves a truncated file that a later run
-/// would mistake for complete. With `quiet`, no progress bar or notes are drawn.
+/// Files land under `<model_cache_dir>/<key>/<file.dest>`, where the key is
+/// derived from the manifest's digests and destinations.
+/// A file there was verified against its digest before it was renamed into
+/// place, so an existing file is reused without hashing it again.
+/// A manifest with new digests gets a new key, so files cached for another
+/// manifest are never reused; once the current files are complete, every other
+/// entry in the model's cache dir is removed.
+/// With `quiet`, no progress bar or notes are drawn.
 ///
 /// # Errors
-/// Fails if the cache dir cannot be created, the HTTP GET fails or returns a
-/// non-200 status, the response declares no `Content-Length` or ends short of
-/// it, or the streamed bytes cannot be written.
+/// Fails if the cache dir cannot be created or pruned, the HTTP GET fails or
+/// returns an error status, a downloaded file does not hash to its manifest
+/// digest, or the streamed bytes cannot be written.
 pub fn ensure_weights(model_name: &str, files: &[WeightFile], quiet: bool) -> Result<PathBuf> {
-    let root = model_cache_dir(model_name);
+    let model_dir = model_cache_dir(model_name);
+    let key = manifest_key(files);
+    let root = model_dir.join(&key);
     let missing: Vec<&WeightFile> = files
         .iter()
-        .filter(|file| !is_present(&root.join(file.dest)))
+        .filter(|file| !root.join(file.dest).is_file())
         .collect();
     if !missing.is_empty() && !quiet {
-        eprintln!(
-            "downloading {model_name} weights to {} (first run)…",
-            root.display()
-        );
+        eprintln!("downloading {model_name} weights to {}…", root.display());
     }
+    let agent = Agent::new_with_defaults();
     for file in missing {
         let dest = root.join(file.dest);
-        download_file(file.url, &dest, quiet).with_context(|| format!("download {}", file.url))?;
+        download_file(&agent, file.url, file.sha256, &dest, quiet)
+            .with_context(|| format!("download {}", file.url))?;
     }
+    prune_other_versions(&model_dir, &key)?;
     Ok(root)
 }
 
-/// Whether `path` is an existing, non-empty regular file — the cache-hit test.
-/// A zero-byte file (e.g. a leftover from a failed create) counts as absent so
-/// it is re-fetched rather than loaded as a truncated weight.
-fn is_present(path: &Path) -> bool {
-    fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() > 0)
+/// A short hex key naming one manifest's files: the start of a SHA-256 over
+/// every file's destination and digest.
+fn manifest_key(files: &[WeightFile]) -> String {
+    let mut hasher = Sha256::new();
+    for file in files {
+        hasher.update(file.dest.as_bytes());
+        hasher.update(b"\0");
+        hasher.update(file.sha256.as_bytes());
+        hasher.update(b"\n");
+    }
+    let mut key = format!("{:x}", hasher.finalize());
+    key.truncate(16);
+    key
 }
 
-/// Stream `url` to `dest`, via a sibling `<dest>.part` temp renamed on success.
-///
-/// The rename is atomic on the same filesystem, so `dest` only ever exists once
-/// fully written. HF `resolve` links redirect to a CDN blob; ureq follows those
-/// automatically. A non-200 final status is reported rather than silently
-/// writing an error page to disk.
-///
-/// Only a body that matches its declared `Content-Length` is published.
-/// Without one, the body ends wherever the connection does, so a dropped
-/// connection would read as a complete, truncated weight that every later run
-/// reuses.
-fn download_file(url: &str, dest: &Path, quiet: bool) -> Result<()> {
-    if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent)
-            .with_context(|| format!("create cache dir {}", parent.display()))?;
+/// Remove every entry of `model_dir` except the `keep` sub-directory: files
+/// cached for an earlier manifest, which no run reads again.
+fn prune_other_versions(model_dir: &Path, keep: &str) -> Result<()> {
+    let entries =
+        fs::read_dir(model_dir).with_context(|| format!("read {}", model_dir.display()))?;
+    for entry in entries {
+        let entry = entry.with_context(|| format!("read {}", model_dir.display()))?;
+        if entry.file_name() == keep {
+            continue;
+        }
+        let path = entry.path();
+        let removed = if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            fs::remove_dir_all(&path)
+        } else {
+            fs::remove_file(&path)
+        };
+        removed.with_context(|| format!("remove stale cache entry {}", path.display()))?;
     }
+    Ok(())
+}
 
-    let resp = match ureq::get(url).call() {
+/// Stream `url` to `dest` and keep it only if its content hashes to `sha256`.
+///
+/// The body goes to a uniquely named temp file beside `dest`, so concurrent
+/// downloads never share scratch space, and is renamed onto `dest` only after
+/// its digest matches.
+/// The rename is atomic on the same filesystem, so `dest` only ever exists as
+/// the verified file; a cut-off, corrupted or otherwise wrong body is deleted.
+/// HF `resolve` links redirect to a CDN blob; ureq follows those automatically.
+fn download_file(agent: &Agent, url: &str, sha256: &str, dest: &Path, quiet: bool) -> Result<()> {
+    let dir = dest
+        .parent()
+        .with_context(|| format!("{} has no parent directory", dest.display()))?;
+    fs::create_dir_all(dir).with_context(|| format!("create cache dir {}", dir.display()))?;
+
+    let resp = match agent.get(url).call() {
         Ok(resp) => resp,
         Err(ureq::Error::StatusCode(code)) => bail!("server returned HTTP {code}"),
         Err(err) => return Err(anyhow!(err)).context("request failed"),
     };
-    if resp.status() != StatusCode::OK {
-        bail!("server returned HTTP {} (expected 200)", resp.status());
-    }
-    let Some(total) = resp.body().content_length() else {
-        bail!("server sent no Content-Length, so a cut-off download could not be detected");
-    };
+    let total = resp.body().content_length();
 
     let name = dest.file_name().map_or_else(
         || dest.display().to_string(),
@@ -143,57 +172,51 @@ fn download_file(url: &str, dest: &Path, quiet: bool) -> Result<()> {
         Some(download_bar(&name, total)?)
     };
 
-    let tmp = part_path(dest);
+    let mut tmp =
+        NamedTempFile::new_in(dir).with_context(|| format!("create temp in {}", dir.display()))?;
+    let mut hasher = Sha256::new();
     let mut reader = resp.into_body().into_reader();
-    // The file closes at the end of this block, before the rename publishes it.
-    {
-        let mut file =
-            fs::File::create(&tmp).with_context(|| format!("create temp {}", tmp.display()))?;
-        let mut buf = vec![0u8; CHUNK];
-        let mut received: u64 = 0;
-        loop {
-            let read = reader.read(&mut buf).context("read response body")?;
-            if read == 0 {
-                break;
-            }
-            file.write_all(&buf[..read])
-                .with_context(|| format!("write {}", tmp.display()))?;
-            received += read as u64;
-            if let Some(bar) = &bar {
-                bar.inc(read as u64);
-            }
+    let mut buf = vec![0u8; CHUNK];
+    loop {
+        let read = reader.read(&mut buf).context("read response body")?;
+        if read == 0 {
+            break;
         }
-        if received != total {
-            bail!("response ended after {received} of {total} bytes");
+        hasher.update(&buf[..read]);
+        tmp.write_all(&buf[..read])
+            .with_context(|| format!("write {}", tmp.path().display()))?;
+        if let Some(bar) = &bar {
+            bar.inc(read as u64);
         }
-        file.flush()
-            .with_context(|| format!("flush {}", tmp.display()))?;
     }
-    fs::rename(&tmp, dest)
-        .with_context(|| format!("rename {} -> {}", tmp.display(), dest.display()))?;
+    let actual = format!("{:x}", hasher.finalize());
+    if actual != sha256 {
+        bail!("downloaded content has SHA-256 {actual}, expected {sha256}");
+    }
+    tmp.persist(dest)
+        .with_context(|| format!("rename into {}", dest.display()))?;
     if let Some(bar) = bar {
         bar.finish();
     }
     Ok(())
 }
 
-/// The `<dest>.part` scratch path, formed by appending to the full destination
-/// (not replacing its extension) so it stays unique per file and beside `dest`
-/// on the same filesystem — a prerequisite for the atomic rename.
-fn part_path(dest: &Path) -> PathBuf {
-    let mut name = dest.as_os_str().to_owned();
-    name.push(".part");
-    PathBuf::from(name)
-}
-
-/// Per-file download bar: a byte gauge with rate and ETA. Drawn to stderr (like
-/// the upscale bar) with the same cyan/blue style, the filename in the message.
-fn download_bar(name: &str, total: u64) -> Result<ProgressBar> {
-    let bar = ProgressBar::new(total);
-    bar.set_style(
-        ProgressStyle::with_template(
+/// Per-file download bar: a byte gauge with rate and ETA when the server sent a
+/// `Content-Length`, else a byte-counting spinner. Drawn to stderr (like the
+/// upscale bar) with the same cyan/blue style, the filename in the message.
+fn download_bar(name: &str, total: Option<u64>) -> Result<ProgressBar> {
+    let (bar, template) = match total {
+        Some(total) => (
+            ProgressBar::new(total),
             "  {msg}  {bar:32.cyan/blue} {bytes:>10}/{total_bytes:<10} {bytes_per_sec:>11} eta {eta}",
-        )
+        ),
+        None => (
+            ProgressBar::new_spinner(),
+            "  {msg}  {bytes:>10} {bytes_per_sec:>11} [{elapsed_precise}]",
+        ),
+    };
+    bar.set_style(
+        ProgressStyle::with_template(template)
             .context("build download progress-bar template")?
             .progress_chars("=>-"),
     );
@@ -208,14 +231,19 @@ fn download_bar(name: &str, total: u64) -> Result<ProgressBar> {
 mod tests {
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::thread;
 
-    use super::{download_file, part_path};
+    use ureq::Agent;
+
+    use super::download_file;
+
+    /// SHA-256 of `hello`, the payload every server below means to send.
+    const HELLO_SHA256: &str = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
 
     /// Serve `response` verbatim to one request on a local port, then close the
     /// connection, and return the URL to fetch.
-    fn serve_once(response: &'static str) -> String {
+    fn serve_once(response: &'static [u8]) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         thread::spawn(move || {
@@ -225,44 +253,78 @@ mod tests {
             while reader.read_line(&mut line).unwrap() > 0 && line != "\r\n" {
                 line.clear();
             }
-            reader.get_mut().write_all(response.as_bytes()).unwrap();
+            reader.get_mut().write_all(response).unwrap();
         });
         format!("http://{addr}/weights.safetensors")
     }
 
-    fn scratch_dest(test: &str) -> PathBuf {
+    /// Download `url` straight from the loopback server, ignoring any proxy
+    /// the test environment sets.
+    fn fetch(url: &str, test: &str) -> (anyhow::Result<()>, PathBuf) {
+        let agent: Agent = Agent::config_builder().proxy(None).build().into();
         let dir =
             std::env::temp_dir().join(format!("upscale-download-{test}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir.join("weights.safetensors")
+        let dest = dir.join("weights.safetensors");
+        let result = download_file(&agent, url, HELLO_SHA256, &dest, true);
+        (result, dest)
+    }
+
+    fn assert_rejected_by_digest(result: anyhow::Result<()>, dest: &Path) {
+        let err = format!("{:#}", result.unwrap_err());
+        assert!(
+            err.contains(&format!("expected {HELLO_SHA256}")),
+            "unexpected error: {err}"
+        );
+        assert!(!dest.exists());
+        let leftovers = std::fs::read_dir(dest.parent().unwrap()).unwrap().count();
+        assert_eq!(leftovers, 0, "a rejected download left a temp file behind");
     }
 
     #[test]
-    fn publishes_a_body_that_matches_its_content_length() {
-        let url =
-            serve_once("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello");
-        let dest = scratch_dest("complete");
-        download_file(&url, &dest, true).unwrap();
+    fn keeps_a_close_delimited_body() {
+        let url = serve_once(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nhello");
+        let (result, dest) = fetch(&url, "close-delimited");
+        result.unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), b"hello");
-        assert!(!part_path(&dest).exists());
     }
 
-    /// A connection that drops mid-body must not leave a cached weight behind.
     #[test]
-    fn rejects_a_body_cut_short_of_its_content_length() {
+    fn keeps_a_chunked_body() {
+        let url = serve_once(
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n3\r\nhel\r\n2\r\nlo\r\n0\r\n\r\n",
+        );
+        let (result, dest) = fetch(&url, "chunked");
+        result.unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"hello");
+    }
+
+    /// ureq decodes a gzip-encoded body, so the decoded content is what gets
+    /// hashed and kept.
+    #[test]
+    fn keeps_a_gzip_encoded_body_as_decoded() {
+        let url = serve_once(
+            b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 25\r\nConnection: close\r\n\r\n\
+              \x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff\xcb\x48\xcd\xc9\xc9\x07\x00\x86\xa6\x10\x36\x05\x00\x00\x00",
+        );
+        let (result, dest) = fetch(&url, "gzip");
+        result.unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"hello");
+    }
+
+    /// A connection that drops mid-body reads as a clean end of a
+    /// close-delimited body; only the digest tells it apart.
+    #[test]
+    fn rejects_a_body_cut_off_at_eof() {
+        let url = serve_once(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nhel");
+        let (result, dest) = fetch(&url, "truncated");
+        assert_rejected_by_digest(result, &dest);
+    }
+
+    #[test]
+    fn rejects_a_corrupted_body_of_the_right_size() {
         let url =
-            serve_once("HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\nhello");
-        let dest = scratch_dest("truncated");
-        assert!(download_file(&url, &dest, true).is_err());
-        assert!(!dest.exists());
-    }
-
-    /// A close-delimited body cannot be told apart from a cut-off one.
-    #[test]
-    fn rejects_a_body_without_content_length() {
-        let url = serve_once("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nhello");
-        let dest = scratch_dest("unframed");
-        assert!(download_file(&url, &dest, true).is_err());
-        assert!(!dest.exists());
+            serve_once(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhellx");
+        let (result, dest) = fetch(&url, "corrupted");
+        assert_rejected_by_digest(result, &dest);
     }
 }
