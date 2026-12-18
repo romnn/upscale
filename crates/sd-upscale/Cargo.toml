@@ -33,7 +33,7 @@ burn = { workspace = true, features = ["std", "ndarray"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 # Drive the async `upscale_rgba` future to completion on native (WASM uses the
 # browser event loop instead).
-pollster = "0.4"
+pollster = "1.0.3"
 
 [[example]]
 name = "upscale"
