@@ -5,9 +5,8 @@
 use burn::module::Module;
 use burn::nn::GroupNorm;
 use burn::nn::conv::Conv2d;
-use burn::tensor::Tensor;
 use burn::tensor::activation::silu;
-use burn::tensor::backend::Backend;
+use burn::tensor::{Device, Tensor};
 
 use crate::blocks::{AttnBlock, ResnetBlock2D, Upsample2D, conv1x1, conv3x3, group_norm};
 
@@ -39,13 +38,13 @@ impl Default for VaeConfig {
 }
 
 #[derive(Module, Debug)]
-struct MidBlock<B: Backend> {
-    resnets: Vec<ResnetBlock2D<B>>,
-    attentions: Vec<AttnBlock<B>>,
+struct MidBlock {
+    resnets: Vec<ResnetBlock2D>,
+    attentions: Vec<AttnBlock>,
 }
 
-impl<B: Backend> MidBlock<B> {
-    fn new(channels: usize, device: &B::Device) -> Self {
+impl MidBlock {
+    fn new(channels: usize, device: &Device) -> Self {
         Self {
             resnets: vec![
                 ResnetBlock2D::new(channels, channels, GROUPS, EPS, device),
@@ -55,7 +54,7 @@ impl<B: Backend> MidBlock<B> {
         }
     }
 
-    fn forward(&self, x: Tensor<B, 4>) -> Tensor<B, 4> {
+    fn forward(&self, x: Tensor<4>) -> Tensor<4> {
         let h = self.resnets[0].forward(x);
         let h = self.attentions[0].forward(h);
         self.resnets[1].forward(h)
@@ -63,18 +62,18 @@ impl<B: Backend> MidBlock<B> {
 }
 
 #[derive(Module, Debug)]
-struct UpDecoderBlock<B: Backend> {
-    resnets: Vec<ResnetBlock2D<B>>,
-    upsamplers: Vec<Upsample2D<B>>,
+struct UpDecoderBlock {
+    resnets: Vec<ResnetBlock2D>,
+    upsamplers: Vec<Upsample2D>,
 }
 
-impl<B: Backend> UpDecoderBlock<B> {
+impl UpDecoderBlock {
     fn new(
         in_ch: usize,
         out_ch: usize,
         num_resnets: usize,
         add_upsample: bool,
-        device: &B::Device,
+        device: &Device,
     ) -> Self {
         let mut resnets = Vec::with_capacity(num_resnets);
         for i in 0..num_resnets {
@@ -92,7 +91,7 @@ impl<B: Backend> UpDecoderBlock<B> {
         }
     }
 
-    fn forward(&self, x: Tensor<B, 4>) -> Tensor<B, 4> {
+    fn forward(&self, x: Tensor<4>) -> Tensor<4> {
         let mut h = x;
         for resnet in &self.resnets {
             h = resnet.forward(h);
@@ -105,16 +104,16 @@ impl<B: Backend> UpDecoderBlock<B> {
 }
 
 #[derive(Module, Debug)]
-struct Decoder<B: Backend> {
-    conv_in: Conv2d<B>,
-    mid_block: MidBlock<B>,
-    up_blocks: Vec<UpDecoderBlock<B>>,
-    conv_norm_out: GroupNorm<B>,
-    conv_out: Conv2d<B>,
+struct Decoder {
+    conv_in: Conv2d,
+    mid_block: MidBlock,
+    up_blocks: Vec<UpDecoderBlock>,
+    conv_norm_out: GroupNorm,
+    conv_out: Conv2d,
 }
 
-impl<B: Backend> Decoder<B> {
-    fn new(config: &VaeConfig, device: &B::Device) -> Self {
+impl Decoder {
+    fn new(config: &VaeConfig, device: &Device) -> Self {
         let reversed: Vec<usize> = config.block_out_channels.iter().copied().rev().collect();
         let first = reversed[0];
         let last = reversed[reversed.len() - 1];
@@ -143,7 +142,7 @@ impl<B: Backend> Decoder<B> {
         }
     }
 
-    fn forward_trace(&self, z: Tensor<B, 4>) -> VaeTrace<B> {
+    fn forward_trace(&self, z: Tensor<4>) -> VaeTrace {
         let out_conv_in = self.conv_in.forward(z);
         let out_mid = self.mid_block.forward(out_conv_in.clone());
 
@@ -169,30 +168,30 @@ impl<B: Backend> Decoder<B> {
 /// Per-stage decoder activations, matching the hook points dumped by
 /// `python/dump_vae_fixture.py` so a parity test can localise a divergence.
 #[derive(Clone, Debug)]
-pub struct VaeTrace<B: Backend> {
+pub struct VaeTrace {
     /// After the decoder input conv (`conv_in`).
-    pub out_conv_in: Tensor<B, 4>,
+    pub out_conv_in: Tensor<4>,
     /// After the mid block (resnet -> attention -> resnet).
-    pub out_mid: Tensor<B, 4>,
+    pub out_mid: Tensor<4>,
     /// After each up-block, in decoder order.
-    pub out_up: Vec<Tensor<B, 4>>,
+    pub out_up: Vec<Tensor<4>>,
     /// After the final `GroupNorm`, before the output SiLU.
-    pub out_norm: Tensor<B, 4>,
+    pub out_norm: Tensor<4>,
     /// The decoded image (after the final conv).
-    pub output: Tensor<B, 4>,
+    pub output: Tensor<4>,
 }
 
 /// `AutoencoderKL.decode`: `post_quant_conv` then the decoder stack.
 #[derive(Module, Debug)]
-pub struct VaeDecoder<B: Backend> {
-    post_quant_conv: Conv2d<B>,
-    decoder: Decoder<B>,
+pub struct VaeDecoder {
+    post_quant_conv: Conv2d,
+    decoder: Decoder,
 }
 
-impl<B: Backend> VaeDecoder<B> {
+impl VaeDecoder {
     /// Builds the decoder from `config`: the `post_quant_conv` plus the decoder
     /// stack (input conv, mid block, up blocks, output norm/conv).
-    pub fn new(config: &VaeConfig, device: &B::Device) -> Self {
+    pub fn new(config: &VaeConfig, device: &Device) -> Self {
         Self {
             post_quant_conv: conv1x1(config.latent_channels, config.latent_channels, device),
             decoder: Decoder::new(config, device),
@@ -200,12 +199,12 @@ impl<B: Backend> VaeDecoder<B> {
     }
 
     /// Latent `[N, 4, H, W]` -> image `[N, 3, 4H, 4W]` (unclamped, ~`[-1, 1]`).
-    pub fn forward(&self, z: Tensor<B, 4>) -> Tensor<B, 4> {
+    pub fn forward(&self, z: Tensor<4>) -> Tensor<4> {
         self.forward_trace(z).output
     }
 
     /// Like [`forward`](Self::forward) but keeps every intermediate stage.
-    pub fn forward_trace(&self, z: Tensor<B, 4>) -> VaeTrace<B> {
+    pub fn forward_trace(&self, z: Tensor<4>) -> VaeTrace {
         let h = self.post_quant_conv.forward(z);
         self.decoder.forward_trace(h)
     }

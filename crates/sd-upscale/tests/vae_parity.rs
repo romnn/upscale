@@ -16,7 +16,7 @@
 mod common;
 
 use burn::tensor::Tensor;
-use common::{TestBackend as B, rel_l2, tensor_from, test_device};
+use common::{rel_l2, tensor_from, test_device};
 use safetensors::SafeTensors;
 use sd_upscale::weights::load_vae_decoder;
 
@@ -48,12 +48,12 @@ fn vae_decoder_matches_diffusers() {
         std::path::Path::new(&path).exists(),
         "VAE weights not found at {path}; set SD_X4_VAE"
     );
-    let vae = load_vae_decoder::<B>(&path, false, &device).expect("load vae");
+    let vae = load_vae_decoder(&path, false, &device).expect("load vae");
 
-    let z = tensor_from::<B, 4>(&st, "decode_input", &device);
+    let z = tensor_from::<4>(&st, "decode_input", &device);
     let trace = vae.forward_trace(z);
 
-    let stages: Vec<(&str, Tensor<B, 4>)> = vec![
+    let stages: Vec<(&str, Tensor<4>)> = vec![
         ("out_conv_in", trace.out_conv_in),
         ("out_mid", trace.out_mid),
         ("out_up0", trace.out_up[0].clone()),
@@ -65,8 +65,8 @@ fn vae_decoder_matches_diffusers() {
 
     let mut worst = 0.0f32;
     for (name, actual) in stages {
-        let expected = tensor_from::<B, 4>(&st, name, &device);
-        let err = rel_l2::<B, 4>(actual, expected);
+        let expected = tensor_from::<4>(&st, name, &device);
+        let err = rel_l2::<4>(actual, expected);
         worst = worst.max(err);
         println!("stage {name:14} rel_l2 = {err:.3e}");
         assert!(err < 2e-2, "stage {name} diverged: rel_l2 = {err:.3e}");

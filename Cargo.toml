@@ -17,8 +17,7 @@ repository = "https://github.com/romnn/upscale"
 [workspace.dependencies]
 sd-upscale = { path = "crates/sd-upscale" }
 candle-upscale = { path = "crates/candle-upscale", default-features = false }
-burn = { version = "0.21", default-features = false }
-burn-store = { version = "0.21", default-features = false }
+burn = { version = "0.22", default-features = false }
 
 [workspace.metadata.cargo-fc]
 install_missing_targets = true
@@ -79,7 +78,7 @@ missing_errors_doc = "allow"
 missing_panics_doc = "allow"
 doc_markdown = "allow"
 
-# Compile dependencies optimized even in dev/test: burn + ndarray conv/matmul are
+# Compile dependencies optimized even in dev/test: burn's CPU conv/matmul are
 # unusably slow at opt-level 0, while keeping our own crates unoptimized for fast
 # incremental rebuilds.
 [profile.dev.package."*"]

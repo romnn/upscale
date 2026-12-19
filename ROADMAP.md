@@ -7,8 +7,8 @@ inference on **wgpu (WebGPU)**, model cached after first load.
 ## Why this shape
 
 `burn` is the one Rust ML framework with a solid WebGPU-in-the-browser story, and
-it is **backend-agnostic**: the model is written once against `Backend` and runs on
-`NdArray` (CPU), `cuda`, or `wgpu`. So we **develop and debug natively** (CPU/CUDA,
+it is **backend-agnostic**: the model is written once against `Device` and runs on
+Flex (CPU), `cuda`, or `wgpu`. So we **develop and debug natively** (CPU/CUDA,
 fast, `cargo test`) with **numerical-parity tests against the reference diffusers
 pipeline**, block by block — then the *same code* runs on wgpu. Parity-on-CPU ⇒
 runs-on-wgpu; the only wgpu-specific risks are a missing/slow op or wasm memory,
@@ -33,7 +33,7 @@ which surface as clear failures, not silent wrongness.
 
 ## Weights
 
-diffusers safetensors, PyTorch layout. Loaded with `burn-store`
+diffusers safetensors, PyTorch layout. Loaded with `burn::store`
 `SafetensorsStore::from_file(..).with_from_adapter(PyTorchToBurnAdapter).allow_partial(true)`
 — the adapter transposes Linear weights and renames norm `weight/bias`→`gamma/beta`.
 Ship fp16 (UNet ~904 MB + VAE ~106 MB ≈ 1 GB) or fp32 (~2 GB) — user accepts the size.

@@ -20,15 +20,14 @@ exclude_features = { add = ["cuda"] }
 
 [dependencies]
 # Backend-agnostic model. A concrete backend is chosen by the binary/test via a
-# feature below; the library itself is generic over `burn::tensor::backend::Backend`.
-burn = { workspace = true, features = ["std"] }
-burn-store = { workspace = true, features = ["std", "safetensors"] }
+# feature below; the library runs on whichever `burn::tensor::Device` it is given.
+burn = { workspace = true, features = ["std", "safetensors"] }
 # Reading the precomputed prompt-embedding tensor from bytes (pure Rust, wasm-ok).
 safetensors = "0.8"
 
 [dev-dependencies]
-# Tests run on the CPU (NdArray) backend so `cargo test` works with no GPU/toolkit.
-burn = { workspace = true, features = ["std", "ndarray"] }
+# Tests run on the CPU (Flex) backend so `cargo test` works with no GPU/toolkit.
+burn = { workspace = true, features = ["std", "flex"] }
 # PNG I/O for the native `upscale` example (real end-to-end smoke test on wgpu).
 image = { version = "0.25", default-features = false, features = ["png"] }
 # Drive the async `upscale_rgba` future to completion on native (WASM uses the
@@ -46,6 +45,6 @@ required-features = ["cuda"]
 
 [features]
 default = []
-ndarray = ["burn/ndarray"]
+flex = ["burn/flex"]
 cuda = ["burn/cuda"]
 wgpu = ["burn/wgpu"]

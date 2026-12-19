@@ -19,8 +19,8 @@ model is [`stabilityai/stable-diffusion-x4-upscaler`](https://huggingface.co/sta
 
 ## Why this exists / how it's built
 
-`burn` is backend-agnostic, so the model is written **once** against its `Backend`
-trait and runs on CPU (`NdArray`), CUDA, or `wgpu` (WebGPU). We developed and
+`burn` is backend-agnostic, so the model is written **once** against its `Device`
+type and runs on CPU (Flex), CUDA, or `wgpu` (WebGPU). We developed and
 debugged natively on the GPU with **per-block numerical-parity tests against the
 reference diffusers pipeline**, then shipped the identical code to the browser on
 `wgpu`. Every component matches diffusers to ~`1e-6` relative error:

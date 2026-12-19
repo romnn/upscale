@@ -9,7 +9,6 @@
 //! `tests/scheduler_parity.rs` for the numerical-parity proof.
 
 use burn::tensor::Tensor;
-use burn::tensor::backend::Backend;
 
 const NUM_TRAIN_TIMESTEPS: usize = 1000;
 const BETA_START: f64 = 0.0001;
@@ -92,12 +91,7 @@ impl DdimScheduler {
     }
 
     /// v-prediction DDIM update (`eta=0`, `clip_sample=false`).
-    pub fn step<B: Backend>(
-        &self,
-        model_output: Tensor<B, 4>,
-        timestep: i64,
-        sample: Tensor<B, 4>,
-    ) -> Tensor<B, 4> {
+    pub fn step(&self, model_output: Tensor<4>, timestep: i64, sample: Tensor<4>) -> Tensor<4> {
         let prev_t = timestep - self.step_ratio as i64;
 
         let alpha_prod_t = self.alpha_cumprod_at(timestep);
@@ -147,12 +141,7 @@ impl LowResNoiser {
     }
 
     /// `noisy = sqrt(acp[t]) * original + sqrt(1 - acp[t]) * noise`
-    pub fn add_noise<B: Backend>(
-        &self,
-        original: Tensor<B, 4>,
-        noise: Tensor<B, 4>,
-        timestep: i64,
-    ) -> Tensor<B, 4> {
+    pub fn add_noise(&self, original: Tensor<4>, noise: Tensor<4>, timestep: i64) -> Tensor<4> {
         let acp = self.alphas_cumprod[timestep as usize];
         original
             .mul_scalar(acp.sqrt())

@@ -1,7 +1,5 @@
-use std::rc::Rc;
+use std::sync::Arc;
 
-use burn::backend::Wgpu;
-use burn::backend::wgpu::WgpuDevice;
 use leptos::prelude::*;
 use sd_upscale::pipeline::{UpscaleOptions, Upscaler};
 use wasm_bindgen::JsCast;
@@ -57,7 +55,7 @@ async fn fetch_part(
 }
 
 /// The pipeline built from downloaded weights, shared across repeated upscales.
-type CachedUpscaler = StoredValue<Option<Rc<Upscaler<Wgpu>>>, LocalStorage>;
+type CachedUpscaler = StoredValue<Option<Arc<Upscaler>>>;
 
 #[component]
 pub fn App() -> impl IntoView {
@@ -111,13 +109,11 @@ fn Workspace() -> impl IntoView {
     // too would double peak memory past the wasm32 4 GB limit), and the browser
     // Cache Storage already persists the download for a rebuild.
     //
-    // `StoredValue<_, LocalStorage>` (rather than a signal) because holding the
-    // constructed `Upscaler` shouldn't trigger a re-render, and `Upscaler<Wgpu>`
-    // isn't `Send`/`Sync` (wasm is single-threaded, so that's fine — `Rc` +
-    // `LocalStorage` is exactly the opt-out for that). `Rc` so we can clone a
-    // handle out of the stored value and hold it across the `.await` of the
-    // (async) upscale.
-    let upscaler: CachedUpscaler = StoredValue::new_local(None);
+    // A `StoredValue` (rather than a signal) because holding the constructed
+    // `Upscaler` shouldn't trigger a re-render.
+    // `Arc` so we can clone a handle out of the stored value and hold it across
+    // the `.await` of the (async) upscale.
+    let upscaler: CachedUpscaler = StoredValue::new(None);
     // Which precision the cached pipeline was built for, so toggling fp16
     // mid-session rebuilds with the right weights instead of reusing the wrong
     // ones.
@@ -221,7 +217,7 @@ async fn run_upscale(
     status: RwSignal<Status>,
     progress: RwSignal<f32>,
 ) -> Result<ImageBuf, String> {
-    gpu::ensure_gpu_ready()
+    let device = gpu::gpu_device()
         .await
         .map_err(|err| format!("WebGPU init failed: {err}"))?;
 
@@ -239,16 +235,10 @@ async fn run_upscale(
             .await
             .map_err(|err| format!("VAE download failed: {err}"))?;
         status.set(Status::BuildingPipeline);
-        let up = Upscaler::<Wgpu>::load_full(
-            unet,
-            vae,
-            EMPTY_PROMPT_EMBED,
-            weights.half,
-            WgpuDevice::default(),
-        )
-        .map_err(|err| format!("failed to build pipeline: {err}"))?;
-        let up = Rc::new(up);
-        upscaler.set_value(Some(Rc::clone(&up)));
+        let up = Upscaler::load_full(unet, vae, EMPTY_PROMPT_EMBED, weights.half, device)
+            .map_err(|err| format!("failed to build pipeline: {err}"))?;
+        let up = Arc::new(up);
+        upscaler.set_value(Some(Arc::clone(&up)));
         up
     };
 

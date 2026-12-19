@@ -14,7 +14,7 @@
 )]
 mod common;
 
-use common::{TestBackend as B, rel_l2, tensor_from, test_device};
+use common::{rel_l2, tensor_from, test_device};
 use safetensors::SafeTensors;
 use sd_upscale::scheduler::{DdimScheduler, LowResNoiser};
 
@@ -51,12 +51,12 @@ fn ddim_step_matches_diffusers() {
 
     let t0 = ddim.timesteps()[0];
 
-    let sample = tensor_from::<B, 4>(&st, "ddim_sample", &device);
-    let model_output = tensor_from::<B, 4>(&st, "ddim_model_output", &device);
-    let expected = tensor_from::<B, 4>(&st, "ddim_step0_out", &device);
+    let sample = tensor_from::<4>(&st, "ddim_sample", &device);
+    let model_output = tensor_from::<4>(&st, "ddim_model_output", &device);
+    let expected = tensor_from::<4>(&st, "ddim_step0_out", &device);
 
     let actual = ddim.step(model_output, t0, sample);
-    let err = rel_l2::<B, 4>(actual, expected);
+    let err = rel_l2::<4>(actual, expected);
     println!("ddim step0 (t={t0}) rel_l2 = {err:.3e}");
     assert!(err < 1e-4, "ddim step diverged: rel_l2 = {err:.3e}");
 }
@@ -75,13 +75,13 @@ fn ddpm_add_noise_matches_diffusers() {
 
     let noiser = LowResNoiser::new();
 
-    let original = tensor_from::<B, 4>(&st, "ddpm_original", &device);
-    let noise = tensor_from::<B, 4>(&st, "ddpm_noise", &device);
-    let expected = tensor_from::<B, 4>(&st, "ddpm_addnoise_out", &device);
+    let original = tensor_from::<4>(&st, "ddpm_original", &device);
+    let noise = tensor_from::<4>(&st, "ddpm_noise", &device);
+    let expected = tensor_from::<4>(&st, "ddpm_addnoise_out", &device);
     let t = 20i64;
 
     let actual = noiser.add_noise(original, noise, t);
-    let err = rel_l2::<B, 4>(actual, expected);
+    let err = rel_l2::<4>(actual, expected);
     println!("ddpm add_noise (t={t}) rel_l2 = {err:.3e}");
     assert!(err < 1e-4, "ddpm add_noise diverged: rel_l2 = {err:.3e}");
 }

@@ -1,7 +1,7 @@
 //! Stable Diffusion x4 latent-diffusion upscaler, ported to `burn`.
 //!
-//! The model is written once against `burn::tensor::backend::Backend` and runs
-//! on any backend: `NdArray` (CPU) and CUDA for local development and
+//! The model is written once against `burn::tensor::Device` and runs on any
+//! backend: Flex (CPU) and CUDA for local development and
 //! numerical-parity tests against the reference diffusers pipeline, then `wgpu`
 //! (WebGPU) for in-browser, on-device inference.
 //!

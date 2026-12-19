@@ -10,3 +10,6 @@
   builds the FlashAttention kernels; `flash-attn` does, and turns on `cuda` and `vosr` with it.
   Library builds that want FlashAttention for VOSR add the feature. The CLI on Linux keeps it on
   by default.
+- **`sd-upscale` runs on burn 0.22.** `Upscaler` and the model types no longer take a backend
+  parameter; they run on whichever `burn::tensor::Device` they are given. The CPU backend for its
+  tests is Flex, so the `ndarray` feature is now `flex`.

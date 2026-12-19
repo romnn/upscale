@@ -18,12 +18,8 @@
 use std::path::Path;
 use std::time::Instant;
 
-use burn::backend::Cuda;
-use burn::backend::cuda::CudaDevice;
-use burn::tensor::{Tensor, TensorData};
+use burn::tensor::{Device, Tensor, TensorData};
 use sd_upscale::pipeline::Upscaler;
-
-type B = Cuda<f32>;
 
 fn read_f32(path: &Path) -> Vec<f32> {
     let bytes = std::fs::read(path).expect("read bin");
@@ -57,20 +53,20 @@ fn main() {
     let init = read_f32(&out.join("init.bin"));
     let lrn = read_f32(&out.join("lrn.bin"));
 
-    let device = CudaDevice::default();
+    let device = Device::cuda(0);
     let models = format!("{home}/dev/upscale/crates/web/models");
     eprintln!("loading models (f32)…");
     let t = Instant::now();
     let unet_bytes = std::fs::read(format!("{models}/unet.safetensors")).expect("unet");
     let vae_bytes = std::fs::read(format!("{models}/vae.safetensors")).expect("vae");
     let embed = include_bytes!("../assets/empty_prompt_embed.safetensors");
-    let up = Upscaler::<B>::load_full(unet_bytes, vae_bytes, embed, false, device.clone())
+    let up = Upscaler::load_full(unet_bytes, vae_bytes, embed, false, device.clone())
         .expect("load_full");
     eprintln!("  loaded in {:.1}s", t.elapsed().as_secs_f32());
 
-    let low_t = Tensor::<B, 4>::from_data(TensorData::new(low, [1, 3, h, w]), &device);
-    let init_t = Tensor::<B, 4>::from_data(TensorData::new(init, [1, 4, h, w]), &device);
-    let lrn_t = Tensor::<B, 4>::from_data(TensorData::new(lrn, [1, 3, h, w]), &device);
+    let low_t = Tensor::<4>::from_data(TensorData::new(low, [1, 3, h, w]), &device);
+    let init_t = Tensor::<4>::from_data(TensorData::new(init, [1, 4, h, w]), &device);
+    let lrn_t = Tensor::<4>::from_data(TensorData::new(lrn, [1, 3, h, w]), &device);
 
     eprintln!(
         "burn denoise+decode {w}x{h} → {}x{} ({steps} steps)…",
