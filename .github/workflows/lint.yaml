@@ -47,7 +47,6 @@ jobs:
                   components: clippy
             # The Linux CUDA rows compile candle's and FlashAttention's kernels with nvcc.
             - name: Install the CUDA compiler
-              id: cuda
               run: |
                   keyring="$RUNNER_TEMP/cuda-keyring.deb"
                   curl -fsSL -o "$keyring" https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/cuda-keyring_1.1-1_all.deb
@@ -55,20 +54,18 @@ jobs:
                   sudo apt-get update
                   sudo apt-get install -y --no-install-recommends cuda-nvcc-13-3
                   echo /usr/local/cuda-13.3/bin >> "$GITHUB_PATH"
-                  nvcc="$(/usr/local/cuda-13.3/bin/nvcc --version | sed -n 's/.*, V\([0-9.]*\)$/\1/p')"
-                  echo "toolchain=nvcc-$nvcc-gcc-$(gcc -dumpfullversion)" >> "$GITHUB_OUTPUT"
             - uses: Swatinem/rust-cache@v2
               with:
                   cache-on-failure: true
-                  # Build scripts leave kernels this CUDA toolchain compiled in the target directory.
-                  key: ${{ steps.cuda.outputs.toolchain }}
-            # FlashAttention's kernels depend on its locked sources and the CUDA toolchain, not on
-            # the Rust toolchain or the rest of the lockfile, so they get a cache of their own.
+            # The FlashAttention kernels take most of a cold run to compile. They get a cache of
+            # their own, because the Rust cache misses whenever nightly moves. This job only checks
+            # code and never links or runs a kernel, so a stale cache can cost time but never change
+            # a verdict.
             - name: Name the FlashAttention kernel cache
               id: flash-attn
               run: |
                   version="$(grep -A1 '^name = "candle-flash-attn"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')"
-                  echo "key=flash-attn-$version-sm$CUDA_COMPUTE_CAP-${{ steps.cuda.outputs.toolchain }}" >> "$GITHUB_OUTPUT"
+                  echo "key=flash-attn-$version-sm$CUDA_COMPUTE_CAP" >> "$GITHUB_OUTPUT"
             - uses: actions/cache@v6
               with:
                   path: .candle-flash-attn
