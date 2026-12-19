@@ -43,7 +43,7 @@ Ship fp16 (UNet ~904 MB + VAE ~106 MB ≈ 1 GB) or fp32 (~2 GB) — user accepts
 Every ML component is ported and **numerically verified against diffusers on the
 wgpu backend** (parity tests run GPU-side; `--features wgpu`, ~150× faster than CPU):
 
-- [x] Workspace + backend plumbing (`ndarray`/`cuda`/`wgpu`); shared test harness
+- [x] Workspace + backend plumbing (`flex`/`cuda`/`wgpu`); shared test harness
       (`tests/common/mod.rs`) selects the backend by feature.
 - [x] **VAE decoder** (`src/vae.rs`, `src/blocks.rs`) — `tests/vae_parity.rs`, worst 5.5e-6.
 - [x] **DDIM (v-pred) scheduler + DDPM low-res noising** (`src/scheduler.rs`) —
@@ -75,7 +75,7 @@ wgpu backend** (parity tests run GPU-side; `--features wgpu`, ~150× faster than
 - [ ] Optimizations: chunked/IndexedDB caching so ~1 GB weights actually persist; true f16
       compute (WebGPU `shader-f16`) to also cut VRAM/time; wasm memory headroom.
 
-**Iteration-speed note:** CPU (ndarray) conv is slow (~7 min for a 24² VAE decode); the GPU
+**Iteration-speed note:** CPU conv was slow on burn 0.21's NdArray (~7 min for a 24² VAE decode); the GPU
 backends are the way — a full-UNet parity run is ~8 s on wgpu. `--features cuda` also works.
 - [ ] Precompute empty-prompt text embedding (`python/dump_prompt_embed.py`).
 - [ ] **UNet2DConditionModel** (the big one): timestep + class embedding, ResnetBlock2D
