@@ -7,11 +7,11 @@
 //! → cross-attn onto the vision context → SwiGLU MLP, each gated by a shared
 //! adaLN-single modulation derived from the timestep.
 
-use candle_core::{DType, Device, IndexOp, Module, Result, Tensor, D};
+use candle_core::{D, DType, Device, IndexOp, Module, Result, Tensor};
 use candle_nn::ops::silu;
 use candle_nn::{
-    conv2d, layer_norm, linear, rms_norm, Conv2d, Conv2dConfig, LayerNorm, Linear, RmsNorm,
-    VarBuilder,
+    Conv2d, Conv2dConfig, LayerNorm, Linear, RmsNorm, VarBuilder, conv2d, layer_norm, linear,
+    rms_norm,
 };
 
 use super::attention::AttentionBackend;

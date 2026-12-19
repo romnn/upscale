@@ -10,9 +10,9 @@
 
 use candle_core::{Module, Result, Tensor};
 use candle_nn::ops::silu;
-use candle_nn::{conv2d, group_norm, Conv2d, Conv2dConfig, GroupNorm, VarBuilder};
+use candle_nn::{Conv2d, Conv2dConfig, GroupNorm, VarBuilder, conv2d, group_norm};
 
-use crate::common::blocks::{conv1x1, conv3x3, ResnetBlock2D, Upsample2D};
+use crate::common::blocks::{ResnetBlock2D, Upsample2D, conv1x1, conv3x3};
 
 const GROUPS: usize = 32;
 const EPS: f64 = 1e-6;

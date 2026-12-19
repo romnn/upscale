@@ -1,8 +1,11 @@
 [package]
 name = "candle-upscale"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
+authors.workspace = true
 license.workspace = true
+readme.workspace = true
+repository.workspace = true
 description = "Multi-model candle image upscaler (SD x4 latent diffusion, with more models to come)."
 publish = false
 
@@ -15,27 +18,32 @@ workspace = true
 exclude_features = ["default"]
 
 [package.metadata.cargo-fc.target.'cfg(not(target_os = "linux"))']
-exclude_features = { add = ["cuda"] }
+exclude_features = { add = ["cuda", "flash-attn"] }
 
 [package.metadata.cargo-fc.target.'cfg(not(target_os = "macos"))']
 exclude_features = { add = ["metal"] }
 
 [dependencies]
-# candle 0.10 is what `burn-candle` already locks into this workspace, so pinning
-# it here unifies to a single `candle-core` (one kernel build) rather than a
-# second, duplicate version. The `cuda` feature (default) turns on GPU kernels;
-# without it candle falls back to CPU so the crate builds toolkit-free.
+# The `cuda` feature turns on GPU kernels; without it candle falls back to CPU,
+# so the crate builds toolkit-free.
+# Held at 0.10: candle 0.11 opens every Metal device with
+# `MTLResidencySetDescriptor`, a macOS 15 class, so on macOS 14
+# `Device::new_metal` panics before `select_device` can fall back to the CPU.
 candle-core = { version = "0.10", default-features = false }
-candle-nn = { version = "0.10", default-features = false }
+# Only the models build neural-net layers.
+candle-nn = { version = "0.10", default-features = false, optional = true }
 candle-flash-attn = { version = "0.10", optional = true }
 
 [features]
 default = ["sdx4", "vosr", "tvt"]
-sdx4 = []
-vosr = []
-tvt = []
-cuda = ["candle-core/cuda", "candle-nn/cuda", "dep:candle-flash-attn"]
-metal = ["candle-core/metal", "candle-nn/metal"]
+sdx4 = ["dep:candle-nn"]
+vosr = ["dep:candle-nn"]
+tvt = ["dep:candle-nn"]
+cuda = ["candle-core/cuda", "candle-nn?/cuda"]
+# FlashAttention kernels for VOSR on CUDA. VOSR is their only user, so the
+# feature turns it on rather than building kernels nothing calls.
+flash-attn = ["cuda", "vosr", "dep:candle-flash-attn"]
+metal = ["candle-core/metal", "candle-nn?/metal"]
 
 [dev-dependencies]
 # PNG I/O for the parity example (loads a real image crop, writes the output).

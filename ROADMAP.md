@@ -7,8 +7,8 @@ inference on **wgpu (WebGPU)**, model cached after first load.
 ## Why this shape
 
 `burn` is the one Rust ML framework with a solid WebGPU-in-the-browser story, and
-it is **backend-agnostic**: the model is written once against `Backend` and runs on
-`NdArray` (CPU), `cuda`, or `wgpu`. So we **develop and debug natively** (CPU/CUDA,
+it is **backend-agnostic**: the model is written once against `Device` and runs on
+Flex (CPU), `cuda`, or `wgpu`. So we **develop and debug natively** (CPU/CUDA,
 fast, `cargo test`) with **numerical-parity tests against the reference diffusers
 pipeline**, block by block — then the *same code* runs on wgpu. Parity-on-CPU ⇒
 runs-on-wgpu; the only wgpu-specific risks are a missing/slow op or wasm memory,
@@ -33,7 +33,7 @@ which surface as clear failures, not silent wrongness.
 
 ## Weights
 
-diffusers safetensors, PyTorch layout. Loaded with `burn-store`
+diffusers safetensors, PyTorch layout. Loaded with `burn::store`
 `SafetensorsStore::from_file(..).with_from_adapter(PyTorchToBurnAdapter).allow_partial(true)`
 — the adapter transposes Linear weights and renames norm `weight/bias`→`gamma/beta`.
 Ship fp16 (UNet ~904 MB + VAE ~106 MB ≈ 1 GB) or fp32 (~2 GB) — user accepts the size.
@@ -43,7 +43,7 @@ Ship fp16 (UNet ~904 MB + VAE ~106 MB ≈ 1 GB) or fp32 (~2 GB) — user accepts
 Every ML component is ported and **numerically verified against diffusers on the
 wgpu backend** (parity tests run GPU-side; `--features wgpu`, ~150× faster than CPU):
 
-- [x] Workspace + backend plumbing (`ndarray`/`cuda`/`wgpu`); shared test harness
+- [x] Workspace + backend plumbing (`flex`/`cuda`/`wgpu`); shared test harness
       (`tests/common/mod.rs`) selects the backend by feature.
 - [x] **VAE decoder** (`src/vae.rs`, `src/blocks.rs`) — `tests/vae_parity.rs`, worst 5.5e-6.
 - [x] **DDIM (v-pred) scheduler + DDPM low-res noising** (`src/scheduler.rs`) —
@@ -75,7 +75,7 @@ wgpu backend** (parity tests run GPU-side; `--features wgpu`, ~150× faster than
 - [ ] Optimizations: chunked/IndexedDB caching so ~1 GB weights actually persist; true f16
       compute (WebGPU `shader-f16`) to also cut VRAM/time; wasm memory headroom.
 
-**Iteration-speed note:** CPU (ndarray) conv is slow (~7 min for a 24² VAE decode); the GPU
+**Iteration-speed note:** CPU conv was slow on burn 0.21's NdArray (~7 min for a 24² VAE decode); the GPU
 backends are the way — a full-UNet parity run is ~8 s on wgpu. `--features cuda` also works.
 - [ ] Precompute empty-prompt text embedding (`python/dump_prompt_embed.py`).
 - [ ] **UNet2DConditionModel** (the big one): timestep + class embedding, ResnetBlock2D

@@ -138,40 +138,49 @@ pub fn load_model(id: ModelId, cfg: &LoadConfig) -> Result<Box<dyn UpscaleModel>
     }
 }
 
-#[cfg(feature = "sdx4")]
-fn load_sdx4(cfg: &LoadConfig) -> Result<Box<dyn UpscaleModel>> {
-    Ok(Box::new(crate::models::sdx4::load(cfg)?))
+cfg_select! {
+    feature = "sdx4" => {
+        fn load_sdx4(cfg: &LoadConfig) -> Result<Box<dyn UpscaleModel>> {
+            Ok(Box::new(crate::models::sdx4::load(cfg)?))
+        }
+    }
+    _ => {
+        fn load_sdx4(_cfg: &LoadConfig) -> Result<Box<dyn UpscaleModel>> {
+            Err(candle_core::Error::Msg(
+                "built without the sdx4 model (rebuild with --features model-sdx4)".into(),
+            ))
+        }
+    }
 }
 
-#[cfg(not(feature = "sdx4"))]
-fn load_sdx4(_cfg: &LoadConfig) -> Result<Box<dyn UpscaleModel>> {
-    Err(candle_core::Error::Msg(
-        "built without the sdx4 model (rebuild with --features model-sdx4)".into(),
-    ))
+cfg_select! {
+    feature = "vosr" => {
+        fn load_vosr(cfg: &LoadConfig) -> Result<Box<dyn UpscaleModel>> {
+            Ok(Box::new(crate::models::vosr::load(cfg)?))
+        }
+    }
+    _ => {
+        fn load_vosr(_cfg: &LoadConfig) -> Result<Box<dyn UpscaleModel>> {
+            Err(candle_core::Error::Msg(
+                "built without the vosr model (rebuild with --features model-vosr)".into(),
+            ))
+        }
+    }
 }
 
-#[cfg(feature = "vosr")]
-fn load_vosr(cfg: &LoadConfig) -> Result<Box<dyn UpscaleModel>> {
-    Ok(Box::new(crate::models::vosr::load(cfg)?))
-}
-
-#[cfg(not(feature = "vosr"))]
-fn load_vosr(_cfg: &LoadConfig) -> Result<Box<dyn UpscaleModel>> {
-    Err(candle_core::Error::Msg(
-        "built without the vosr model (rebuild with --features model-vosr)".into(),
-    ))
-}
-
-#[cfg(feature = "tvt")]
-fn load_tvt(cfg: &LoadConfig) -> Result<Box<dyn UpscaleModel>> {
-    Ok(Box::new(crate::models::tvt::load(cfg)?))
-}
-
-#[cfg(not(feature = "tvt"))]
-fn load_tvt(_cfg: &LoadConfig) -> Result<Box<dyn UpscaleModel>> {
-    Err(candle_core::Error::Msg(
-        "built without the tvt model (rebuild with --features model-tvt)".into(),
-    ))
+cfg_select! {
+    feature = "tvt" => {
+        fn load_tvt(cfg: &LoadConfig) -> Result<Box<dyn UpscaleModel>> {
+            Ok(Box::new(crate::models::tvt::load(cfg)?))
+        }
+    }
+    _ => {
+        fn load_tvt(_cfg: &LoadConfig) -> Result<Box<dyn UpscaleModel>> {
+            Err(candle_core::Error::Msg(
+                "built without the tvt model (rebuild with --features model-tvt)".into(),
+            ))
+        }
+    }
 }
 
 #[cfg(test)]

@@ -14,8 +14,7 @@
     clippy::panic,
     reason = "test/example code fails loudly by design"
 )]
-use burn::backend::wgpu::WgpuDevice;
-use burn::backend::Wgpu;
+use burn::tensor::{Device, DeviceKind};
 use sd_upscale::pipeline::{UpscaleOptions, Upscaler};
 use std::time::Instant;
 
@@ -33,7 +32,7 @@ fn main() {
     let steps: usize = args.next().and_then(|s| s.parse().ok()).unwrap_or(15);
     let noise_level: i64 = args.next().and_then(|s| s.parse().ok()).unwrap_or(20);
 
-    let device = WgpuDevice::default();
+    let device = Device::wgpu(DeviceKind::DefaultDevice);
 
     // Opt in to the smaller fp16 weights with `SD_FP16=1` (up-converted to f32).
     let half = std::env::var("SD_FP16").is_ok_and(|v| v != "0");
@@ -60,8 +59,8 @@ fn main() {
     ))
     .expect("read vae");
     let embed_bytes = include_bytes!("../assets/empty_prompt_embed.safetensors");
-    let up = Upscaler::<Wgpu>::load_full(unet_bytes, vae_bytes, embed_bytes, half, device)
-        .expect("load_full");
+    let up =
+        Upscaler::load_full(unet_bytes, vae_bytes, embed_bytes, half, device).expect("load_full");
     eprintln!("  loaded in {:.1}s", t.elapsed().as_secs_f32());
 
     // Take a small centre crop so a single tile runs quickly.

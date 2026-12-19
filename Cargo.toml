@@ -1,28 +1,37 @@
 [workspace]
-resolver = "2"
-members = ["crates/sd-upscale", "crates/candle-upscale", "crates/cli", "crates/web"]
+members = ["crates/*"]
+resolver = "3"
 # `web` is wasm-only, so it's excluded from `default-members`: plain native
 # `cargo`/`task check`/`task test` operate on `sd-upscale`, while `task check:fc`
 # / `task lint:fc` build `web` on wasm via its `package.metadata.cargo-fc`.
 default-members = ["crates/sd-upscale"]
 
 [workspace.package]
-edition = "2021"
+version = "0.1.0"
+edition = "2024"
+authors = ["romnn <contact@romnn.com>"]
 license = "MIT"
+readme = "README.md"
+repository = "https://github.com/romnn/upscale"
 
 [workspace.dependencies]
-burn = { version = "0.21", default-features = false }
-burn-store = { version = "0.21", default-features = false }
+sd-upscale = { path = "crates/sd-upscale" }
+candle-upscale = { path = "crates/candle-upscale", default-features = false }
+burn = { version = "0.22", default-features = false }
 
 [workspace.metadata.cargo-fc]
 install_missing_targets = true
-dedup = true
-aggregate_targets = true
+dedupe = true
+aggregate_targets = false
 targets = [
   "x86_64-unknown-linux-gnu",
   "x86_64-pc-windows-gnu",
   "aarch64-apple-darwin",
 ]
+
+[workspace.metadata.cargo-fc.subcommands.lint]
+# A warning on any target fails the lint run, while builds and tests keep warnings as warnings.
+pedantic = true
 
 [workspace.metadata.cargo-fc.subcommands.udeps]
 maximal_features = true
@@ -42,7 +51,14 @@ panic = "deny"
 unreachable = "deny"
 unimplemented = "deny"
 todo = "deny"
-allow_attributes_without_reason = "deny"
+dbg_macro = "deny"
+await_holding_lock = "deny"
+self_named_module_files = "deny" # a module with submodules lives in foo/mod.rs, never foo.rs + foo/
+allow_attributes_without_reason = "deny" # every #[allow] must carry reason = "..."
+
+# Allowed
+map_unwrap_or = "allow"
+assigning_clones = "allow"
 struct_excessive_bools = "allow"
 # Numeric ML code: value-preserving casts (`as f32`/`as usize`), fixed-index
 # accesses into known-shape tensors, by-value tensor ownership (burn ops consume
@@ -62,7 +78,7 @@ missing_errors_doc = "allow"
 missing_panics_doc = "allow"
 doc_markdown = "allow"
 
-# Compile dependencies optimized even in dev/test: burn + ndarray conv/matmul are
+# Compile dependencies optimized even in dev/test: burn's CPU conv/matmul are
 # unusably slow at opt-level 0, while keeping our own crates unoptimized for fast
 # incremental rebuilds.
 [profile.dev.package."*"]

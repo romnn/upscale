@@ -11,9 +11,9 @@
 //! The 518²-trained positional grid (37×37) is bicubically resampled to the 32×32
 //! grid of a 448² input once at load, matching DINOv2's `interpolate_pos_encoding`.
 
-use candle_core::{DType, Device, IndexOp, Module, Result, Tensor, D};
+use candle_core::{D, DType, Device, IndexOp, Module, Result, Tensor};
 use candle_nn::ops::softmax;
-use candle_nn::{conv2d, layer_norm, linear, Conv2d, Conv2dConfig, LayerNorm, Linear, VarBuilder};
+use candle_nn::{Conv2d, Conv2dConfig, LayerNorm, Linear, VarBuilder, conv2d, layer_norm, linear};
 
 use crate::common::resize::bicubic_chw;
 

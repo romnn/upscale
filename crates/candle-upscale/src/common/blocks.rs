@@ -13,9 +13,9 @@ use candle_core::{Module, Result, Tensor};
 use candle_nn::ops::silu;
 #[cfg(any(feature = "sdx4", feature = "vosr"))]
 use candle_nn::ops::softmax;
-use candle_nn::{conv2d, group_norm, Conv2d, Conv2dConfig, GroupNorm, VarBuilder};
+use candle_nn::{Conv2d, Conv2dConfig, GroupNorm, VarBuilder, conv2d, group_norm};
 #[cfg(any(feature = "sdx4", feature = "vosr"))]
-use candle_nn::{linear, Linear};
+use candle_nn::{Linear, linear};
 
 /// Shape-preserving 3x3 conv (`padding=1`), the workhorse conv of the VAE/UNet.
 pub(crate) fn conv3x3(in_ch: usize, out_ch: usize, vb: VarBuilder) -> Result<Conv2d> {

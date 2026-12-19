@@ -145,18 +145,17 @@ crates/web/
 ## A note on `gpu.rs` (why it exists)
 
 `burn`'s wgpu backend can set up its adapter/device either synchronously
-(native) or asynchronously (`init_setup_async`, required on wasm — requesting
-a WebGPU adapter from the browser is an inherently async operation, and wasm
-can't block on it). If you skip the async init and just call
-`Upscaler::load_full(..., WgpuDevice::default())` directly on a fresh page
-load, it panics deep in `cubecl` trying to synchronously resolve a future
-that can't resolve synchronously on wasm.
+(native) or asynchronously (`Device::wgpu_options().init_async()`, required on
+wasm — requesting a WebGPU adapter from the browser is an inherently async
+operation, and wasm can't block on it). If you skip the async init and just
+call `Upscaler::load_full(..., Device::wgpu(DeviceKind::DefaultDevice))`
+directly on a fresh page load, it panics deep in `cubecl` trying to
+synchronously resolve a future that can't resolve synchronously on wasm.
 
-`gpu::ensure_gpu_ready()` calls `init_setup_async` once (idempotent — cheap
-to call again), before the first model load. Every later
-`WgpuDevice::default()` elsewhere in the app (including the one inside
-`Upscaler::load_full`) resolves to the same device id and reuses the
-already-registered client, so it works synchronously from then on. Once
+`gpu::gpu_device()` runs that async init once, before the first model load,
+and hands back the initialized device (later calls return the same device
+immediately). `Upscaler::load_full` takes that device, so every tensor runs
+on the already-registered client. Once
 that's warmed up, the actual `upscale_rgba` call runs synchronously (it tiles
 the image and runs the DDIM loop per tile) and can block the main thread for
 a while on a large image — acceptable for this MVP per the project roadmap;

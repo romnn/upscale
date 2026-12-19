@@ -6,8 +6,7 @@
 //! `vae.decode(latents / scaling_factor)` mapped back to `[0,1]`.
 
 use burn::module::{Module, ModuleMapper, Param};
-use burn::tensor::backend::Backend;
-use burn::tensor::{Distribution, FloatDType, Tensor, TensorData};
+use burn::tensor::{Device, Distribution, FloatDType, Tensor, TensorData};
 
 use crate::scheduler::{DdimScheduler, LowResNoiser};
 use crate::unet::Unet;
@@ -50,23 +49,18 @@ impl Default for UpscaleOptions {
 }
 
 /// Loaded model + device, ready to upscale images.
-pub struct Upscaler<B: Backend> {
-    vae: VaeDecoder<B>,
-    unet: Option<Unet<B>>,
+pub struct Upscaler {
+    vae: VaeDecoder,
+    unet: Option<Unet>,
     /// Precomputed empty-prompt CLIP embedding `[1, 77, 1024]`.
-    text_embed: Option<Tensor<B, 3>>,
-    device: B::Device,
+    text_embed: Option<Tensor<3>>,
+    device: Device,
 }
 
-impl<B: Backend> Upscaler<B> {
+impl Upscaler {
     /// Full pipeline from already-loaded components (used by tests and, once the
     /// browser wires in the UNet + embedding, by [`Self::upscale_rgba`]).
-    pub fn new(
-        unet: Unet<B>,
-        vae: VaeDecoder<B>,
-        text_embed: Tensor<B, 3>,
-        device: B::Device,
-    ) -> Self {
+    pub fn new(unet: Unet, vae: VaeDecoder, text_embed: Tensor<3>, device: Device) -> Self {
         Self {
             vae,
             unet: Some(unet),
@@ -79,8 +73,8 @@ impl<B: Backend> Upscaler<B> {
     /// embedding from fetched safetensors bytes. Enables real diffusion upscaling.
     ///
     /// Set `half = true` when the UNet/VAE bytes are `*.fp16.safetensors` (~half
-    /// the download); they're up-converted to f32 on load, so inference is
-    /// identical. The embedding is always f32.
+    /// the download); they're up-converted to f32 on load, so inference runs in
+    /// f32 on fp16-rounded weights. The embedding is always f32.
     ///
     /// Takes `unet_bytes`/`vae_bytes` by value and consumes them as it loads (the
     /// UNet first, so its ~1.76 GB frees before the VAE loads). This bounds peak
@@ -91,19 +85,19 @@ impl<B: Backend> Upscaler<B> {
         vae_bytes: Vec<u8>,
         embed_bytes: &[u8],
         half: bool,
-        device: B::Device,
+        device: Device,
     ) -> Result<Self, String> {
-        let unet = load_unet_bytes::<B>(unet_bytes, half, &device)?;
-        let vae = load_vae_decoder_bytes::<B>(vae_bytes, half, &device)?;
-        let embed = load_embed_bytes::<B>(embed_bytes, &device)?;
+        let unet = load_unet_bytes(unet_bytes, half, &device)?;
+        let vae = load_vae_decoder_bytes(vae_bytes, half, &device)?;
+        let embed = load_embed_bytes(embed_bytes, &device)?;
         Ok(Self::new(unet, vae, embed, device))
     }
 
     /// Placeholder loader: VAE only. `upscale_rgba` falls back to nearest ×4
     /// until the UNet + embedding are supplied via [`Self::load_full`]/[`Self::new`].
     /// Signature kept stable for the frontend.
-    pub fn from_safetensors_bytes(vae_bytes: &[u8], device: B::Device) -> Result<Self, String> {
-        let vae = load_vae_decoder_bytes::<B>(vae_bytes.to_vec(), false, &device)?;
+    pub fn from_safetensors_bytes(vae_bytes: &[u8], device: Device) -> Result<Self, String> {
+        let vae = load_vae_decoder_bytes(vae_bytes.to_vec(), false, &device)?;
         Ok(Self {
             vae,
             unet: None,
@@ -120,12 +114,12 @@ impl<B: Backend> Upscaler<B> {
     ///
     /// Weights load at their on-disk precision (f32), whereas the pipeline's
     /// activations (`Tensor::random`, `rgba_to_tensor`, the embedding) follow the
-    /// backend's default float element. Running the backend in bf16/f16 for
-    /// tensor-core throughput therefore needs the weights brought to that same
-    /// element, which this does in a single pass.
+    /// device's default float dtype.
+    /// Running the device in bf16/f16 for tensor-core throughput therefore needs
+    /// the weights brought to that same dtype, which this does in a single pass.
     ///
-    /// A no-op when `dtype` already matches the weights (e.g. the default f32
-    /// backend casting to f32).
+    /// A no-op when `dtype` already matches the weights (e.g. a device with the
+    /// default f32 dtype casting to f32).
     #[must_use]
     pub fn cast_weights(mut self, dtype: FloatDType) -> Self {
         let mut caster = WeightCaster { dtype };
@@ -141,12 +135,12 @@ impl<B: Backend> Upscaler<B> {
     /// in `[0,1]`; returns latents `[1,4,h,w]`.
     pub fn denoise(
         &self,
-        low_res01: Tensor<B, 4>,
+        low_res01: Tensor<4>,
         noise_level: i64,
         num_steps: usize,
-        init_latents: Tensor<B, 4>,
-        low_res_noise: Tensor<B, 4>,
-    ) -> Tensor<B, 4> {
+        init_latents: Tensor<4>,
+        low_res_noise: Tensor<4>,
+    ) -> Tensor<4> {
         #[expect(
             clippy::expect_used,
             reason = "denoise requires a full pipeline (new/load_full); upscale_rgba guards this via is_full()"
@@ -182,7 +176,7 @@ impl<B: Backend> Upscaler<B> {
     }
 
     /// VAE-decode latents to an image `[1, 3, 4h, 4w]` in `[0, 1]`.
-    pub fn decode_latents(&self, latents: Tensor<B, 4>) -> Tensor<B, 4> {
+    pub fn decode_latents(&self, latents: Tensor<4>) -> Tensor<4> {
         let decoded = self.vae.forward(latents.div_scalar(SCALING_FACTOR));
         decoded.mul_scalar(0.5).add_scalar(0.5).clamp(0.0, 1.0)
     }
@@ -190,12 +184,12 @@ impl<B: Backend> Upscaler<B> {
     /// [`denoise`](Self::denoise) then [`decode_latents`](Self::decode_latents).
     pub fn denoise_decode(
         &self,
-        low_res01: Tensor<B, 4>,
+        low_res01: Tensor<4>,
         noise_level: i64,
         num_steps: usize,
-        init_latents: Tensor<B, 4>,
-        low_res_noise: Tensor<B, 4>,
-    ) -> Tensor<B, 4> {
+        init_latents: Tensor<4>,
+        low_res_noise: Tensor<4>,
+    ) -> Tensor<4> {
         let latents = self.denoise(
             low_res01,
             noise_level,
@@ -229,7 +223,7 @@ impl<B: Backend> Upscaler<B> {
             return Ok(nearest_x4(rgba, width, height, on_progress));
         }
 
-        let full = rgba_to_tensor::<B>(rgba, width, height, &self.device);
+        let full = rgba_to_tensor(rgba, width, height, &self.device);
         let (ow, oh) = (width * SCALE, height * SCALE);
         let mut out = vec![0f32; ow * oh * 3];
         let mut weight = vec![0f32; ow * oh];
@@ -258,7 +252,7 @@ impl<B: Backend> Upscaler<B> {
         let mut done = 0;
 
         for chunk in origins.chunks(batch) {
-            let tiles: Vec<Tensor<B, 4>> = chunk
+            let tiles: Vec<Tensor<4>> = chunk
                 .iter()
                 .map(|&(y0, x0)| full.clone().narrow(2, y0, th).narrow(3, x0, tw))
                 .collect();
@@ -300,24 +294,19 @@ impl<B: Backend> Upscaler<B> {
 }
 
 /// [`ModuleMapper`] that casts every float parameter to `dtype`, bringing
-/// f32-loaded weights to a half-precision backend's element type.
+/// f32-loaded weights to a half-precision device's float dtype.
 struct WeightCaster {
     dtype: FloatDType,
 }
 
-impl<B: Backend> ModuleMapper<B> for WeightCaster {
-    fn map_float<const D: usize>(&mut self, param: Param<Tensor<B, D>>) -> Param<Tensor<B, D>> {
+impl ModuleMapper for WeightCaster {
+    fn map_float<const D: usize>(&mut self, param: Param<Tensor<D>>) -> Param<Tensor<D>> {
         param.map(|tensor| tensor.cast(self.dtype))
     }
 }
 
 /// RGBA8 `[h*w*4]` → `[1, 3, h, w]` in `[0, 1]` (drops alpha).
-fn rgba_to_tensor<B: Backend>(
-    rgba: &[u8],
-    width: usize,
-    height: usize,
-    device: &B::Device,
-) -> Tensor<B, 4> {
+fn rgba_to_tensor(rgba: &[u8], width: usize, height: usize, device: &Device) -> Tensor<4> {
     let hw = width * height;
     let mut v = vec![0f32; 3 * hw];
     for i in 0..hw {

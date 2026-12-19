@@ -1,25 +1,22 @@
 //! WebGPU availability check + one-time async device init.
 //!
-//! `sd_upscale::pipeline::Upscaler::from_safetensors_bytes` creates tensors on
-//! a `WgpuDevice` the moment it's called. On native targets burn will lazily
-//! and *synchronously* set up the wgpu adapter/device the first time a device
-//! is used. On wasm that synchronous path is unavailable — requesting a
-//! WebGPU adapter/device from the browser is inherently async — so
-//! `cubecl`/`burn` panics if a wgpu op runs on a device that hasn't already
-//! been registered via [`burn::backend::wgpu::init_setup_async`]. We call
-//! that once, awaited, before the first model load; every subsequent
-//! `WgpuDevice::default()` elsewhere in the app (e.g. inside
-//! `Upscaler::from_safetensors_bytes`) resolves to the same device id and
-//! reuses the already-initialized client.
+//! `sd_upscale::pipeline::Upscaler::load_full` creates tensors on its device
+//! the moment it's called. On native targets burn will lazily and
+//! *synchronously* set up the wgpu adapter/device the first time a device is
+//! used. On wasm that synchronous path is unavailable — requesting a WebGPU
+//! adapter/device from the browser is inherently async — so `cubecl`/`burn`
+//! panics if a wgpu op runs on a device that hasn't already been initialized
+//! with `Device::wgpu_options().init_async()`.
+//! [`gpu_device`] does that once, awaited, and hands every caller the same
+//! initialized device.
 
-use std::cell::Cell;
+use std::cell::OnceCell;
 
-use burn::backend::wgpu::{
-    graphics::AutoGraphicsApi, init_setup_async, RuntimeOptions, WgpuDevice,
-};
+use burn::tensor::Device;
 
 thread_local! {
-    static GPU_READY: Cell<bool> = const { Cell::new(false) };
+    // A wgpu runtime initializes once per page; a second `init_async` fails.
+    static DEVICE: OnceCell<Device> = const { OnceCell::new() };
 }
 
 /// Whether `navigator.gpu` exists, i.e. the browser implements the WebGPU API
@@ -38,14 +35,16 @@ pub fn navigator_has_webgpu() -> bool {
         .unwrap_or(false)
 }
 
-/// Idempotent: primes the default `WgpuDevice` exactly once per page load.
-/// Cheap to call again after the first time (returns immediately).
-pub async fn ensure_gpu_ready() -> Result<(), String> {
-    if GPU_READY.with(Cell::get) {
-        return Ok(());
+/// Returns the WebGPU device, initializing it on the first call of a page load.
+///
+/// Later calls return a clone of the same device immediately.
+pub async fn gpu_device() -> Result<Device, String> {
+    if let Some(device) = DEVICE.with(|cell| cell.get().cloned()) {
+        return Ok(device);
     }
-    let device = WgpuDevice::default();
-    init_setup_async::<AutoGraphicsApi>(&device, RuntimeOptions::default()).await;
-    GPU_READY.with(|ready| ready.set(true));
-    Ok(())
+    let device = Device::wgpu_options()
+        .init_async()
+        .await
+        .map_err(|err| err.to_string())?;
+    Ok(DEVICE.with(|cell| cell.get_or_init(|| device).clone()))
 }

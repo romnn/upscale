@@ -6,11 +6,10 @@
 //! from the full VAE file while ignoring the (unused at inference) encoder.
 
 use burn::module::Module;
-use burn::tensor::backend::Backend;
-use burn::tensor::{Tensor, TensorData};
-use burn_store::{
+use burn::store::{
     ChainAdapter, HalfPrecisionAdapter, ModuleSnapshot, PyTorchToBurnAdapter, SafetensorsStore,
 };
+use burn::tensor::{Device, Tensor, TensorData};
 use safetensors::SafeTensors;
 
 /// Attach the PyTorch→burn adapter, plus (opt-in) an fp16→fp32 cast so the
@@ -34,10 +33,7 @@ use crate::vae::{VaeConfig, VaeDecoder};
 
 /// Load the precomputed empty-prompt embedding `[1, 77, 1024]` from safetensors
 /// bytes (key `empty_prompt_embed`), as produced by `dump_pipeline_fixture.py`.
-pub fn load_embed_bytes<B: Backend>(
-    bytes: &[u8],
-    device: &B::Device,
-) -> Result<Tensor<B, 3>, String> {
+pub fn load_embed_bytes(bytes: &[u8], device: &Device) -> Result<Tensor<3>, String> {
     let st = SafeTensors::deserialize(bytes).map_err(|e| format!("bad embed file: {e}"))?;
     let view = st
         .tensor("empty_prompt_embed")
@@ -48,8 +44,10 @@ pub fn load_embed_bytes<B: Backend>(
         .map_err(|_| "embed must be rank 3".to_string())?;
     let data: Vec<f32> = view
         .data()
-        .chunks_exact(4)
-        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
         .collect();
     Ok(Tensor::from_data(TensorData::new(data, shape), device))
 }
@@ -64,11 +62,7 @@ fn unet_remaps(store: SafetensorsStore) -> SafetensorsStore {
 
 /// Load the full UNet2DConditionModel from a diffusers `unet/*.safetensors` file.
 /// Set `half` when pointing at a `*.fp16.safetensors` file.
-pub fn load_unet<B: Backend>(
-    path: &str,
-    half: bool,
-    device: &B::Device,
-) -> Result<Unet<B>, String> {
+pub fn load_unet(path: &str, half: bool, device: &Device) -> Result<Unet, String> {
     let base = from_adapter(SafetensorsStore::from_file(path).allow_partial(true), half);
     finish_unet(unet_remaps(base), device)
 }
@@ -78,11 +72,7 @@ pub fn load_unet<B: Backend>(
 /// Takes the bytes by value and moves them into the store rather than copying:
 /// the fp32 UNet is ~1.76 GB, and a second copy would blow the wasm32 4 GB
 /// address space during load. The caller should not retain the bytes afterward.
-pub fn load_unet_bytes<B: Backend>(
-    bytes: Vec<u8>,
-    half: bool,
-    device: &B::Device,
-) -> Result<Unet<B>, String> {
+pub fn load_unet_bytes(bytes: Vec<u8>, half: bool, device: &Device) -> Result<Unet, String> {
     let base = from_adapter(
         SafetensorsStore::from_bytes(Some(bytes)).allow_partial(true),
         half,
@@ -90,10 +80,7 @@ pub fn load_unet_bytes<B: Backend>(
     finish_unet(unet_remaps(base), device)
 }
 
-fn finish_unet<B: Backend>(
-    mut store: SafetensorsStore,
-    device: &B::Device,
-) -> Result<Unet<B>, String> {
+fn finish_unet(mut store: SafetensorsStore, device: &Device) -> Result<Unet, String> {
     let mut model = Unet::new(device);
     let result = model
         .load_from(&mut store)
@@ -115,12 +102,8 @@ fn finish_unet<B: Backend>(
 /// `"down_blocks.0.resnets.0."`) so its inner keys line up with a bare module.
 /// Used by the UNet parity tests to check one block at a time against the real
 /// pretrained weights. `allow_partial` ignores every non-matching key.
-pub fn load_submodule<B: Backend, M: Module<B>>(
-    mut module: M,
-    path: &str,
-    prefix: &str,
-) -> Result<M, String> {
-    let escaped = prefix.replace('.', "\\.");
+pub fn load_submodule<M: Module>(mut module: M, path: &str, prefix: &str) -> Result<M, String> {
+    let escaped = prefix.replace('.', r"\.");
     let mut store = SafetensorsStore::from_file(path)
         .with_from_adapter(PyTorchToBurnAdapter)
         .with_key_remapping(format!("^{escaped}"), "")
@@ -157,11 +140,7 @@ fn vae_remaps(store: SafetensorsStore) -> SafetensorsStore {
 
 /// Load the x4-upscaler VAE decoder from a diffusers `vae/*.safetensors` file.
 /// Set `half` when pointing at a `*.fp16.safetensors` file.
-pub fn load_vae_decoder<B: Backend>(
-    path: &str,
-    half: bool,
-    device: &B::Device,
-) -> Result<VaeDecoder<B>, String> {
+pub fn load_vae_decoder(path: &str, half: bool, device: &Device) -> Result<VaeDecoder, String> {
     let store = vae_remaps(from_adapter(
         SafetensorsStore::from_file(path).allow_partial(true),
         half,
@@ -174,11 +153,11 @@ pub fn load_vae_decoder<B: Backend>(
 ///
 /// Takes the bytes by value and moves them into the store rather than copying,
 /// to keep peak wasm memory down (see [`load_unet_bytes`]).
-pub fn load_vae_decoder_bytes<B: Backend>(
+pub fn load_vae_decoder_bytes(
     bytes: Vec<u8>,
     half: bool,
-    device: &B::Device,
-) -> Result<VaeDecoder<B>, String> {
+    device: &Device,
+) -> Result<VaeDecoder, String> {
     let store = vae_remaps(from_adapter(
         SafetensorsStore::from_bytes(Some(bytes)).allow_partial(true),
         half,
@@ -186,10 +165,7 @@ pub fn load_vae_decoder_bytes<B: Backend>(
     finish_vae(store, device)
 }
 
-fn finish_vae<B: Backend>(
-    mut store: SafetensorsStore,
-    device: &B::Device,
-) -> Result<VaeDecoder<B>, String> {
+fn finish_vae(mut store: SafetensorsStore, device: &Device) -> Result<VaeDecoder, String> {
     let mut model = VaeDecoder::new(&VaeConfig::default(), device);
     let result = model
         .load_from(&mut store)

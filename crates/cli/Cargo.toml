@@ -1,8 +1,11 @@
 [package]
 name = "cli"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
+authors.workspace = true
 license.workspace = true
+readme.workspace = true
+repository.workspace = true
 description = "Native candle-only multi-model image upscaler CLI."
 publish = false
 
@@ -18,8 +21,9 @@ exclude_features = ["default"]
 # arguments, so this package must preserve one real backend graph per invocation.
 aggregate_targets = false
 
+# FlashAttention already turns on CUDA and VOSR on Linux, so neither flag changes the build.
 [package.metadata.cargo-fc.target.'cfg(target_os = "linux")']
-exclude_features = { add = ["cuda"] }
+exclude_features = { add = ["cuda", "model-vosr"] }
 
 [package.metadata.cargo-fc.target.'cfg(target_os = "macos")']
 exclude_features = { add = ["metal"] }
@@ -38,24 +42,31 @@ path = "src/main.rs"
 clap = { version = "4", features = ["derive"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 anyhow = "1"
-indicatif = "0.17"
+indicatif = "0.18.6"
 # Blocking HTTP for the first-run weight download. Default features pull rustls
 # TLS (no system OpenSSL needed), which is what HF's `resolve` links require.
-ureq = "2"
+ureq = "3"
+# Verifies each downloaded weight against its manifest digest.
+sha2 = "0.10"
+# A uniquely named temp file beside each download, renamed into place once verified.
+tempfile = "3"
 # OS-appropriate cache dir (`~/.cache` on Linux) for the downloaded weights.
-dirs = "6"
+dirs = "7"
 
 # Cargo features cannot select different defaults by target. Put the CLI's
-# native backend on the target dependency instead so a plain build gets CUDA on
-# Linux, Metal on macOS, and no unsupported GPU dependency elsewhere.
+# native backend on the target dependency instead so a plain build gets CUDA
+# with FlashAttention on Linux, Metal on macOS, and no unsupported GPU
+# dependency elsewhere. FlashAttention turns on VOSR, its only user, so a Linux
+# build always includes the VOSR model, even without `model-vosr`; we accept
+# that rather than give up FlashAttention by default.
 [target.'cfg(target_os = "linux")'.dependencies]
-candle-upscale = { path = "../candle-upscale", default-features = false, features = ["cuda"] }
+candle-upscale = { workspace = true, features = ["flash-attn"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-candle-upscale = { path = "../candle-upscale", default-features = false, features = ["metal"] }
+candle-upscale = { workspace = true, features = ["metal"] }
 
 [target.'cfg(not(any(target_os = "linux", target_os = "macos")))'.dependencies]
-candle-upscale = { path = "../candle-upscale", default-features = false }
+candle-upscale.workspace = true
 
 [features]
 default = ["model-sdx4", "model-vosr", "model-tvt"]

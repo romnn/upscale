@@ -12,7 +12,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, bail, Context};
+use anyhow::{Context, anyhow, bail};
 use clap::Parser;
 use indicatif::{HumanBytes, ProgressBar, ProgressStyle};
 
@@ -223,20 +223,12 @@ impl Args {
 
     /// Shrink applied to the *input* before the ×4 pass — only under `--fast`.
     fn pre_shrink(&self) -> f32 {
-        if self.fast {
-            self.shrink()
-        } else {
-            1.0
-        }
+        if self.fast { self.shrink() } else { 1.0 }
     }
 
     /// Shrink applied to the *output* after the ×4 pass — the default path.
     fn post_shrink(&self) -> f32 {
-        if self.fast {
-            1.0
-        } else {
-            self.shrink()
-        }
+        if self.fast { 1.0 } else { self.shrink() }
     }
 
     /// The validated input path. `--input` is parsed as optional (see the field
