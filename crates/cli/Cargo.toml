@@ -21,8 +21,9 @@ exclude_features = ["default"]
 # arguments, so this package must preserve one real backend graph per invocation.
 aggregate_targets = false
 
+# FlashAttention already turns on CUDA and VOSR on Linux, so neither flag changes the build.
 [package.metadata.cargo-fc.target.'cfg(target_os = "linux")']
-exclude_features = { add = ["cuda"] }
+exclude_features = { add = ["cuda", "model-vosr"] }
 
 [package.metadata.cargo-fc.target.'cfg(target_os = "macos")']
 exclude_features = { add = ["metal"] }
@@ -59,7 +60,7 @@ dirs = "7"
 # build always includes the VOSR model, even without `model-vosr`; we accept
 # that rather than give up FlashAttention by default.
 [target.'cfg(target_os = "linux")'.dependencies]
-candle-upscale = { workspace = true, features = ["cuda", "flash-attn"] }
+candle-upscale = { workspace = true, features = ["flash-attn"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 candle-upscale = { workspace = true, features = ["metal"] }
