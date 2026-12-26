@@ -4,7 +4,7 @@
 //!     cargo test -p sd-upscale --test scheduler_parity -- --nocapture
 //!
 //! (add `--features wgpu` or `--features cuda` to run on GPU backends).
-//! Requires the fixture from `python/dump_scheduler_fixture.py`.
+//! Regenerate the fixture with `python/dump_scheduler_fixture.py`.
 
 #![allow(
     clippy::unwrap_used,
@@ -18,17 +18,13 @@ use common::{rel_l2, tensor_from, test_device};
 use safetensors::SafeTensors;
 use sd_upscale::scheduler::{DdimScheduler, LowResNoiser};
 
-#[ignore = "requires local model weights/fixtures + GPU; run with: cargo test --features wgpu -- --include-ignored"]
+const FIXTURE: &[u8] = include_bytes!("fixtures/scheduler.safetensors");
+
 #[test]
 fn ddim_step_matches_diffusers() {
     let device = test_device();
 
-    let fixture_bytes = std::fs::read(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/scheduler.safetensors"
-    ))
-    .expect("run python/dump_scheduler_fixture.py first");
-    let st = SafeTensors::deserialize(&fixture_bytes).unwrap();
+    let st = SafeTensors::deserialize(FIXTURE).unwrap();
 
     let mut ddim = DdimScheduler::new();
     ddim.set_timesteps(8);
@@ -61,17 +57,11 @@ fn ddim_step_matches_diffusers() {
     assert!(err < 1e-4, "ddim step diverged: rel_l2 = {err:.3e}");
 }
 
-#[ignore = "requires local model weights/fixtures + GPU; run with: cargo test --features wgpu -- --include-ignored"]
 #[test]
 fn ddpm_add_noise_matches_diffusers() {
     let device = test_device();
 
-    let fixture_bytes = std::fs::read(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/scheduler.safetensors"
-    ))
-    .expect("run python/dump_scheduler_fixture.py first");
-    let st = SafeTensors::deserialize(&fixture_bytes).unwrap();
+    let st = SafeTensors::deserialize(FIXTURE).unwrap();
 
     let noiser = LowResNoiser::new();
 

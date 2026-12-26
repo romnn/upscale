@@ -3,13 +3,11 @@ schedulers, loaded from the actual x4-upscaler checkpoint so the config
 (beta schedule, prediction type, steps_offset, ...) is guaranteed correct.
 
 Produces a single safetensors file of named f32 tensors that the burn parity
-test (`tests/scheduler_parity.rs`) loads and compares against. Run inside the
-diffusers venv:
+test (`tests/scheduler_parity.rs`) loads and compares against. It downloads the
+scheduler configs only, a few kilobytes, and runs on the CPU:
 
-    HF_HOME=~/dev/upscale-experiments/cache/hf \
-    HUGGINGFACE_HUB_CACHE=~/dev/upscale-experiments/cache/hf \
-    ~/dev/upscale-experiments/05-comfyui-diffusion/.venv/bin/python \
-    crates/sd-upscale/python/dump_scheduler_fixture.py
+    uv run --no-project --with torch --with diffusers --with transformers \
+        python crates/sd-upscale/python/dump_scheduler_fixture.py
 """
 
 from pathlib import Path

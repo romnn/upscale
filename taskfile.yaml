@@ -35,7 +35,7 @@ tasks:
     test:
         desc: "test the default members"
         cmds:
-            - cargo nextest run -P default --all-targets --no-tests warn {{.CLI_ARGS}}
+            - cargo nextest run -P default --all-targets {{.CLI_ARGS}}
 
     test:fc:
         desc: "test every feature combination"
