@@ -46,7 +46,7 @@ jobs:
               with:
                   cache-on-failure: true
             - name: Test
-              run: task test -- -p sd-upscale -p candle-upscale
+              run: task test -- -p sd-upscale -p candle-upscale -p tiling
             # On Linux the CLI always links CUDA, which the hosted runners lack.
             # The lint job still builds it there.
             - name: Test the CLI

@@ -1333,6 +1333,7 @@ dependencies = [
  "candle-flash-attn",
  "candle-nn",
  "image",
+ "tiling",
 ]
 
 [[package]]
@@ -6643,6 +6644,7 @@ dependencies = [
  "image",
  "pollster",
  "safetensors 0.8.0",
+ "tiling",
 ]
 
 [[package]]
@@ -7276,6 +7278,10 @@ dependencies = [
  "weezl",
  "zune-jpeg",
 ]
+
+[[package]]
+name = "tiling"
+version = "0.1.0"
 
 [[package]]
 name = "time"

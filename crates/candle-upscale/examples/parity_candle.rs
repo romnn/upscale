@@ -16,7 +16,6 @@
     reason = "example/parity harness fails loudly by design"
 )]
 
-use std::f64::consts::PI;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -25,34 +24,6 @@ use candle_upscale::model::LoadConfig;
 
 /// `n` standard-normal `f32` samples, deterministic in `seed`.
 ///
-/// A local copy of the crate-internal host RNG: the burn parity harness must be
-/// fed byte-identical noise, so the example generates it the same way the
-/// pipeline does (splitmix64 → Box–Muller).
-fn gaussian(seed: u64, n: usize) -> Vec<f32> {
-    fn splitmix64(state: &mut u64) -> u64 {
-        *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = *state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-    fn u01(bits: u64) -> f64 {
-        (bits >> 11) as f64 * (1.0 / 9_007_199_254_740_992.0)
-    }
-    let mut state = seed;
-    let mut out = Vec::with_capacity(n);
-    while out.len() < n {
-        let u1 = u01(splitmix64(&mut state)).max(f64::MIN_POSITIVE);
-        let u2 = u01(splitmix64(&mut state));
-        let radius = (-2.0 * u1.ln()).sqrt();
-        out.push((radius * (2.0 * PI * u2).cos()) as f32);
-        if out.len() < n {
-            out.push((radius * (2.0 * PI * u2).sin()) as f32);
-        }
-    }
-    out
-}
-
 fn write_f32(path: &Path, data: &[f32]) {
     let mut bytes = Vec::with_capacity(data.len() * 4);
     for &v in data {
@@ -116,8 +87,8 @@ fn main() {
             low[c * hw + i] = f32::from(rgba[i * 4 + c]) / 255.0;
         }
     }
-    let init = gaussian(seed, 4 * hw);
-    let lrn = gaussian(seed ^ 0xA5A5_A5A5, 3 * hw);
+    let init = tiling::gaussian(seed, 4 * hw);
+    let lrn = tiling::gaussian(seed ^ 0xA5A5_A5A5, 3 * hw);
 
     write_f32(&out.join("lowres.bin"), &low);
     write_f32(&out.join("init.bin"), &init);

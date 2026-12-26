@@ -6,7 +6,8 @@
 //! `vae.decode(latents / scaling_factor)` mapped back to `[0,1]`.
 
 use burn::module::{Module, ModuleMapper, Param};
-use burn::tensor::{Device, Distribution, FloatDType, Tensor, TensorData};
+use burn::tensor::{Device, FloatDType, Tensor, TensorData};
+use tiling::{Canvas, Tile};
 
 use crate::scheduler::{DdimScheduler, LowResNoiser};
 use crate::unet::Unet;
@@ -34,6 +35,8 @@ pub struct UpscaleOptions {
     /// dimension to fill it, trading VRAM for throughput. `1` runs one tile per
     /// forward.
     pub batch: usize,
+    /// Picks the noise the image starts from. The same seed gives the same result.
+    pub seed: u64,
 }
 
 impl Default for UpscaleOptions {
@@ -44,6 +47,7 @@ impl Default for UpscaleOptions {
             tile: 128,
             overlap: 16,
             batch: 1,
+            seed: 0,
         }
     }
 }
@@ -202,8 +206,8 @@ impl Upscaler {
 
     /// Upscale an RGBA8 image ×4. `on_progress` receives values in `[0, 1]`.
     ///
-    /// Full model: tiled diffusion (each tile drawn with fresh noise). Without a
-    /// UNet loaded: nearest-neighbour ×4 placeholder.
+    /// Full model: tiled diffusion. Without a UNet loaded: nearest-neighbour ×4
+    /// placeholder.
     ///
     /// Async because the per-tile GPU→CPU readback must be `into_data_async` —
     /// WASM/WebGPU can't block on the readback future. On native backends the
@@ -223,73 +227,48 @@ impl Upscaler {
             return Ok(nearest_x4(rgba, width, height, on_progress));
         }
 
-        let full = rgba_to_tensor(rgba, width, height, &self.device);
         let (ow, oh) = (width * SCALE, height * SCALE);
-        let mut out = vec![0f32; ow * oh * 3];
-        let mut weight = vec![0f32; ow * oh];
-
-        let tile = opts.tile.clamp(8, width.max(height).max(8));
-        let overlap = opts.overlap.min(tile / 2);
-        let stride = (tile - overlap).max(1);
-        let ys: Vec<usize> = (0..height).step_by(stride).collect();
-        let xs: Vec<usize> = (0..width).step_by(stride).collect();
-        let total = (ys.len() * xs.len()).max(1);
-
-        // Every tile is exactly `th × tw`: the origin clamps back by a full
-        // `tile` at the edges, so the size is uniform (`min(tile, dim)`). That
-        // uniformity is what lets us stack tiles on the batch dim and run one
-        // forward for a whole group.
-        let (th, tw) = (tile.min(height), tile.min(width));
-        let origins: Vec<(usize, usize)> = ys
-            .iter()
-            .flat_map(|&y| {
-                let y0 = (y + tile).min(height).saturating_sub(tile);
-                xs.iter()
-                    .map(move |&x| (y0, (x + tile).min(width).saturating_sub(tile)))
-            })
-            .collect();
-        let batch = opts.batch.max(1);
+        let mut canvas = Canvas::new(ow, oh);
+        let tiles = tiling::tiles(width, height, opts.tile, opts.overlap);
         let mut done = 0;
 
-        for chunk in origins.chunks(batch) {
-            let tiles: Vec<Tensor<4>> = chunk
-                .iter()
-                .map(|&(y0, x0)| full.clone().narrow(2, y0, th).narrow(3, x0, tw))
-                .collect();
-            let b = tiles.len();
-            let batch_t = Tensor::cat(tiles, 0);
-            let init = Tensor::random([b, 4, th, tw], Distribution::Normal(0.0, 1.0), &self.device);
-            let lrn = Tensor::random([b, 3, th, tw], Distribution::Normal(0.0, 1.0), &self.device);
-            let out_tiles = self.denoise_decode(batch_t, opts.noise_level, opts.steps, init, lrn);
+        for batch in tiles.chunks(opts.batch.max(1)) {
+            // Stacks what `planes` returns for each tile on the batch dimension.
+            let stacked = |channels: usize, planes: &dyn Fn(Tile) -> Vec<f32>| {
+                let data: Vec<f32> = batch.iter().flat_map(|&tile| planes(tile)).collect();
+                let shape = [batch.len(), channels, batch[0].height, batch[0].width];
+                Tensor::<4>::from_data(TensorData::new(data, shape), &self.device)
+            };
+            let image = stacked(3, &|tile| tile.rgb(rgba, width));
+            // Every tile reads its part of the same noise, so that neighbors agree where they
+            // overlap.
+            let noise = |channels: usize, seed: u64| {
+                stacked(channels, &|tile| {
+                    tiling::gaussian_tile(seed, channels, width, height, tile)
+                })
+            };
+            let init = noise(4, opts.seed);
+            let low_res_noise = noise(3, opts.seed ^ 0xA5A5_A5A5);
+            let decoded =
+                self.denoise_decode(image, opts.noise_level, opts.steps, init, low_res_noise);
 
-            let [_, _, th4, tw4] = out_tiles.dims();
-            let data = out_tiles
+            let data = decoded
                 .cast(FloatDType::F32)
                 .into_data_async()
                 .await
                 .map_err(|e| format!("tile readback failed: {e:?}"))?;
-            let vals = data
+            let colors = data
                 .as_slice::<f32>()
                 .map_err(|e| format!("tile readback: {e:?}"))?;
-
-            let per_tile = 3 * th4 * tw4;
-            for (s, &(y0, x0)) in chunk.iter().enumerate() {
-                accumulate(
-                    &mut out,
-                    &mut weight,
-                    &vals[s * per_tile..(s + 1) * per_tile],
-                    th4,
-                    tw4,
-                    ow,
-                    x0 * SCALE,
-                    y0 * SCALE,
-                );
+            let per_tile = colors.len() / batch.len();
+            for (tile, colors) in batch.iter().zip(colors.chunks_exact(per_tile)) {
+                canvas.add(tile.enlarged(SCALE), colors);
                 done += 1;
-                on_progress(done as f32 / total as f32);
+                on_progress(done as f32 / tiles.len() as f32);
             }
         }
 
-        Ok((normalize_to_rgba(&out, &weight, ow, oh), ow, oh))
+        Ok((canvas.finish(), ow, oh))
     }
 }
 
@@ -303,55 +282,6 @@ impl ModuleMapper for WeightCaster {
     fn map_float<const D: usize>(&mut self, param: Param<Tensor<D>>) -> Param<Tensor<D>> {
         param.map(|tensor| tensor.cast(self.dtype))
     }
-}
-
-/// RGBA8 `[h*w*4]` → `[1, 3, h, w]` in `[0, 1]` (drops alpha).
-fn rgba_to_tensor(rgba: &[u8], width: usize, height: usize, device: &Device) -> Tensor<4> {
-    let hw = width * height;
-    let mut v = vec![0f32; 3 * hw];
-    for i in 0..hw {
-        for c in 0..3 {
-            v[c * hw + i] = rgba[i * 4 + c] as f32 / 255.0;
-        }
-    }
-    Tensor::from_data(TensorData::new(v, [1, 3, height, width]), device)
-}
-
-/// Add a decoded output tile's CHW `vals` (`[3, th, tw]`) into the accumulation
-/// buffers at pixel offset `(ox, oy)`, one weight unit per covered pixel.
-fn accumulate(
-    out: &mut [f32],
-    weight: &mut [f32],
-    vals: &[f32],
-    th: usize,
-    tw: usize,
-    out_width: usize,
-    ox: usize,
-    oy: usize,
-) {
-    let plane = th * tw;
-    for ty in 0..th {
-        for tx in 0..tw {
-            let dst_px = (oy + ty) * out_width + (ox + tx);
-            for c in 0..3 {
-                out[dst_px * 3 + c] += vals[c * plane + ty * tw + tx];
-            }
-            weight[dst_px] += 1.0;
-        }
-    }
-}
-
-fn normalize_to_rgba(out: &[f32], weight: &[f32], width: usize, height: usize) -> Vec<u8> {
-    let mut rgba = vec![0u8; width * height * 4];
-    for px in 0..width * height {
-        let w = weight[px].max(1.0);
-        for c in 0..3 {
-            let v = (out[px * 3 + c] / w).clamp(0.0, 1.0);
-            rgba[px * 4 + c] = (v * 255.0 + 0.5) as u8;
-        }
-        rgba[px * 4 + 3] = 255;
-    }
-    rgba
 }
 
 fn nearest_x4(

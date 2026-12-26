@@ -18,8 +18,8 @@ use super::dino::{Dinov2, IMAGENET_MEAN, IMAGENET_STD, INPUT as DINO_INPUT};
 use super::dit::Dit;
 use super::profile::PhaseTimer;
 use super::vae::{Encoder, LightDecoder};
-use crate::common::noise::gaussian;
 use crate::common::resize::bicubic_chw;
+use crate::common::tiling::fade_mask;
 use crate::model::{UpscaleModel, UpscaleOptions};
 
 /// SD2.1 VAE latent scaling factor (`vae.config.scaling_factor`).
@@ -35,8 +35,6 @@ const SCALE: usize = 4;
 const AE_FACTOR: usize = 8;
 /// Patch size the DiT/latent tiling aligns to.
 const PATCH: usize = 2;
-/// Variance of the Gaussian blend mask (`_gaussian_weights`).
-const BLEND_VAR: f64 = 0.01;
 /// Latent-space tile size for the VAE encode/decode, so their activations stay
 /// bounded on large images instead of processing the full frame at once. `64`
 /// latent = a 512×512 pixel tile (the autoencoder's comfortable size); tiles
@@ -160,41 +158,6 @@ impl Vosr {
     }
 }
 
-/// Sorted, deduplicated tile start positions covering `length`
-/// (`_make_tile_grid`).
-fn tile_grid(length: usize, tile: usize, overlap: usize) -> Vec<usize> {
-    if length <= tile {
-        return vec![0];
-    }
-    let stride = tile.saturating_sub(overlap).max(1);
-    let mut pos: Vec<usize> = (0..=length - tile).step_by(stride).collect();
-    if pos.last().is_some_and(|&p| p + tile < length) {
-        pos.push(length - tile);
-    }
-    pos.dedup();
-    pos
-}
-
-/// Gaussian blend mask `[1, channels, tile, tile]` peaked at the centre
-/// (`_gaussian_weights`). Feathers overlapping tiles: the 4-channel latent in the
-/// DiT loop and the VAE encode, the 3-channel image in the VAE decode.
-fn gaussian_mask(tile: usize, channels: usize, device: &Device, dtype: DType) -> Result<Tensor> {
-    let mid = (tile as f64 - 1.0) / 2.0;
-    let axis: Vec<f64> = (0..tile)
-        .map(|i| (-((i as f64 - mid) / tile as f64).powi(2) / (2.0 * BLEND_VAR)).exp())
-        .collect();
-    let mut w = vec![0f32; tile * tile];
-    for y in 0..tile {
-        for x in 0..tile {
-            w[y * tile + x] = (axis[y] * axis[x]) as f32;
-        }
-    }
-    Tensor::from_vec(w, (1, 1, tile, tile), device)?
-        .broadcast_as((1, channels, tile, tile))?
-        .to_dtype(dtype)?
-        .contiguous()
-}
-
 /// Converts an RGBA8 image of `width`x`height` to planar RGB in `[0, 1]` of `new_width`x`new_height`,
 /// extended at its right and bottom edge by its last pixels.
 fn extended_planes(
@@ -248,11 +211,11 @@ impl Vosr {
         let (lh, lw) = (hh / AE_FACTOR, ww / AE_FACTOR);
         let lt = VAE_LAT_TILE.min(lh).min(lw).max(1);
         let lo = VAE_LAT_OVERLAP.min(lt.saturating_sub(1));
-        let g = gaussian_mask(lt, 4, &self.device, self.dtype)?;
+        let g = fade_mask(lt, lt, 4, &self.device, self.dtype)?;
         let mut acc = Tensor::zeros((1, 4, lh, lw), self.dtype, &self.device)?;
         let mut wacc = acc.clone();
-        for &ly in &tile_grid(lh, lt, lo) {
-            for &lx in &tile_grid(lw, lt, lo) {
+        for &ly in &tiling::positions(lh, lt, lo) {
+            for &lx in &tiling::positions(lw, lt, lo) {
                 let ptile = hr
                     .narrow(2, ly * AE_FACTOR, lt * AE_FACTOR)?
                     .narrow(3, lx * AE_FACTOR, lt * AE_FACTOR)?
@@ -277,11 +240,11 @@ impl Vosr {
         let lt = VAE_LAT_TILE.min(lh).min(lw).max(1);
         let lo = VAE_LAT_OVERLAP.min(lt.saturating_sub(1));
         let pt = lt * AE_FACTOR;
-        let g = gaussian_mask(pt, 3, &self.device, self.dtype)?;
+        let g = fade_mask(pt, pt, 3, &self.device, self.dtype)?;
         let mut acc = Tensor::zeros((1, 3, hh, ww), self.dtype, &self.device)?;
         let mut wacc = acc.clone();
-        for &ly in &tile_grid(lh, lt, lo) {
-            for &lx in &tile_grid(lw, lt, lo) {
+        for &ly in &tiling::positions(lh, lt, lo) {
+            for &lx in &tiling::positions(lw, lt, lo) {
                 let ltile = latent.narrow(2, ly, lt)?.narrow(3, lx, lt)?.contiguous()?;
                 let px = self.decoder.forward(&ltile)?;
                 let (py, pxx) = (ly * AE_FACTOR, lx * AE_FACTOR);
@@ -328,8 +291,8 @@ impl Vosr {
         let lo = (overlap_px / AE_FACTOR)
             .max(lt / 8)
             .min(lt.saturating_sub(1));
-        let h_pos = tile_grid(lh, lt, lo);
-        let w_pos = tile_grid(lw, lt, lo);
+        let h_pos = tiling::positions(lh, lt, lo);
+        let w_pos = tiling::positions(lw, lt, lo);
 
         // DINOv2 features per tile from the matching HR pixel region.
         let mut feats: HashMap<(usize, usize), Tensor> = HashMap::new();
@@ -351,9 +314,9 @@ impl Vosr {
         timer.finish("dinov2")?;
 
         let lq_weak = (&lq_latent * WEAK_COND_STRENGTH)?;
-        let g = gaussian_mask(lt, 4, &self.device, self.dtype)?;
+        let g = fade_mask(lt, lt, 4, &self.device, self.dtype)?;
 
-        let noise = gaussian(seed, 4 * lh * lw);
+        let noise = tiling::gaussian(seed, 4 * lh * lw);
         let mut z = Tensor::from_vec(noise, (1, 4, lh, lw), &self.device)?.to_dtype(self.dtype)?;
 
         // Flatten the tile grid so tiles run through the DiT in batches instead

@@ -130,6 +130,8 @@ fn Workspace() -> impl IntoView {
         let opts = UpscaleOptions {
             steps: steps.get_untracked() as usize,
             noise_level: noise_level.get_untracked(),
+            // Another run of the same image gives another result.
+            seed: (js_sys::Math::random() * u32::MAX as f64) as u64,
             ..UpscaleOptions::default()
         };
 

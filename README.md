@@ -42,6 +42,7 @@ crates/sd-upscale/   the model: VAE, UNet, schedulers, pipeline (backend-generic
   tests/             *_parity.rs — numerical parity vs diffusers (CPU/CUDA/wgpu)
   python/            dump_*_fixture.py — golden tensors from the reference model
   examples/upscale.rs  native GPU smoke test → writes a real upscaled PNG
+crates/tiling/       cutting an image into tiles and stitching the results, without a tensor library
 crates/web/          Leptos + WASM frontend, wgpu inference, Cache-API model caching
 ```
 
