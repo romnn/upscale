@@ -447,9 +447,7 @@ fn create_output_parent(output: &Path) -> anyhow::Result<()> {
 ///
 /// On the default (non-`--fast`) path the model's full ×4 output is downsampled
 /// by `4/scale` here so the saved image lands at the requested net `--scale` —
-/// supersampling, which also anti-aliases. JPEG can't encode an alpha channel, so
-/// the alpha is dropped for JPEG output — the upscaled image is fully opaque, so
-/// nothing is lost.
+/// supersampling, which also anti-aliases. JPEG has no transparency, so its image is put on white.
 fn write_output(
     args: &Args,
     format: ImageFormat,
@@ -471,11 +469,12 @@ fn write_output(
         img
     };
     let (ow, oh) = (img.width(), img.height());
-    let img = DynamicImage::ImageRgba8(img);
     let mut bytes = Vec::new();
     if format == ImageFormat::Jpeg {
+        let img = DynamicImage::ImageRgb8(on_white(&img));
         encode(&img, JpegEncoder::new(&mut bytes), icc_profile)?;
     } else {
+        let img = DynamicImage::ImageRgba8(img);
         encode(&img, PngEncoder::new(&mut bytes), icc_profile)?;
     }
     std::fs::write(&args.output, bytes)
@@ -484,6 +483,18 @@ fn write_output(
         eprintln!("wrote {} ({ow}×{oh})", args.output.display());
     }
     Ok(())
+}
+
+/// Puts an image on a white background.
+fn on_white(img: &image::RgbaImage) -> image::RgbImage {
+    image::RgbImage::from_fn(img.width(), img.height(), |x, y| {
+        let image::Rgba([red, green, blue, alpha]) = *img.get_pixel(x, y);
+        let alpha = u32::from(alpha);
+        image::Rgb(
+            [red, green, blue]
+                .map(|color| ((u32::from(color) * alpha + 255 * (255 - alpha) + 127) / 255) as u8),
+        )
+    })
 }
 
 /// Encodes an image with the color profile its pixels are in.
@@ -646,7 +657,7 @@ mod tests {
     use image::codecs::jpeg::JpegEncoder;
     use image::{DynamicImage, ImageEncoder as _, ImageFormat};
 
-    use super::{check_writable, create_output_parent, decode, encode, output_format};
+    use super::{check_writable, create_output_parent, decode, encode, on_white, output_format};
 
     #[test]
     fn accepts_output_filename_without_parent() -> anyhow::Result<()> {
@@ -675,6 +686,17 @@ mod tests {
         check_writable(&output)?;
         assert_eq!(std::fs::read(&output)?, b"an earlier result");
         Ok(())
+    }
+
+    #[test]
+    fn transparent_pixels_turn_white_in_a_jpeg() {
+        let img = image::RgbaImage::from_fn(3, 1, |x, _| match x {
+            0 => image::Rgba([10, 20, 30, 255]),
+            1 => image::Rgba([0, 0, 0, 0]),
+            _ => image::Rgba([0, 100, 255, 128]),
+        });
+        let colors: Vec<[u8; 3]> = on_white(&img).pixels().map(|pixel| pixel.0).collect();
+        assert_eq!(colors, [[10, 20, 30], [255; 3], [127, 177, 255]]);
     }
 
     /// A JPEG of 40x24 pixels tagged to be turned by 90 degrees, with a color profile.

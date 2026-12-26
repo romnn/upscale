@@ -152,7 +152,7 @@ impl UpscaleModel for Sdx4 {
         SCALE
     }
 
-    fn upscale_rgba(
+    fn upscale_colors(
         &self,
         rgba: &[u8],
         width: usize,
@@ -161,13 +161,6 @@ impl UpscaleModel for Sdx4 {
         seed: u64,
         on_progress: &mut dyn FnMut(f32),
     ) -> Result<(Vec<u8>, usize, usize)> {
-        if rgba.len() != width * height * 4 {
-            return Err(candle_core::Error::Msg(format!(
-                "rgba len {} != {width}x{height}x4",
-                rgba.len()
-            )));
-        }
-
         let (ow, oh) = (width * SCALE, height * SCALE);
         let mut canvas = Canvas::new(ow, oh);
         let tiles = tiling::tiles(width, height, opts.tile, opts.overlap);

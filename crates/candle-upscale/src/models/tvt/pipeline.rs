@@ -277,7 +277,7 @@ impl UpscaleModel for Tvt {
         SCALE
     }
 
-    fn upscale_rgba(
+    fn upscale_colors(
         &self,
         rgba: &[u8],
         width: usize,
@@ -286,13 +286,6 @@ impl UpscaleModel for Tvt {
         _seed: u64,
         on_progress: &mut dyn FnMut(f32),
     ) -> Result<(Vec<u8>, usize, usize)> {
-        if rgba.len() != width * height * 4 {
-            return Err(candle_core::Error::Msg(format!(
-                "rgba len {} != {width}x{height}x4",
-                rgba.len()
-            )));
-        }
-
         // RGBA8 -> planar RGB [0,1], then bicubic ×4 to the HR conditioning image.
         let hw = width * height;
         let mut rgb = vec![0f32; 3 * hw];
