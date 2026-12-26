@@ -351,3 +351,37 @@ impl UpscaleModel for Tvt {
         Ok((out, ww, hh))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use candle_core::{DType, Device, Result, Tensor};
+    use candle_nn::VarBuilder;
+
+    use super::{Decoder, Encoder, Tvt, Unet};
+    use crate::model::{UpscaleModel as _, UpscaleOptions};
+
+    /// Zero weights are enough: a size the network cannot join fails whatever the weights are.
+    #[test]
+    fn odd_sides_need_no_multiple_of_sixteen() -> Result<()> {
+        let device = Device::Cpu;
+        let weights = VarBuilder::zeros(DType::F32, &device);
+        let model = Tvt {
+            unet: Unet::new(weights.clone())?,
+            encoder: Encoder::new(weights.clone())?,
+            decoder: Decoder::new(weights)?,
+            text_embed: Tensor::zeros((1, 77, 1024), DType::F32, &device)?,
+            device,
+            dtype: DType::F32,
+        };
+        let opts = UpscaleOptions {
+            steps: 1,
+            overlap: 0,
+            ..UpscaleOptions::default()
+        };
+        let (out, width, height) =
+            model.upscale_rgba(&[0; 17 * 4], 1, 17, &opts, 0, &mut |_| {})?;
+        assert_eq!((width, height), (4, 17 * 4));
+        assert_eq!(out.len(), width * height * 4);
+        Ok(())
+    }
+}

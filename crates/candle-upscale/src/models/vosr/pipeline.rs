@@ -195,6 +195,27 @@ fn gaussian_mask(tile: usize, channels: usize, device: &Device, dtype: DType) ->
         .contiguous()
 }
 
+/// Converts an RGBA8 image of `width`x`height` to planar RGB in `[0, 1]` of `new_width`x`new_height`,
+/// extended at its right and bottom edge by its last pixels.
+fn extended_planes(
+    rgba: &[u8],
+    width: usize,
+    height: usize,
+    new_width: usize,
+    new_height: usize,
+) -> Vec<f32> {
+    let mut planes = Vec::with_capacity(3 * new_width * new_height);
+    for channel in 0..3 {
+        for y in 0..new_height {
+            for x in 0..new_width {
+                let pixel = y.min(height - 1) * width + x.min(width - 1);
+                planes.push(f32::from(rgba[pixel * 4 + channel]) / 255.0);
+            }
+        }
+    }
+    planes
+}
+
 /// Crop a planar `[c, h, w]` buffer to `[c, y1-y0, x1-x0]`.
 fn crop_chw(
     src: &[f32],
@@ -302,9 +323,8 @@ impl Vosr {
         // below training and degrades quality, so guard the tile at one patch.
         let tile_px = (opts.tile * SCALE).max(PATCH * AE_FACTOR);
         let overlap_px = opts.overlap * SCALE;
-        let lt = (((tile_px / AE_FACTOR / PATCH) * PATCH).max(PATCH))
-            .min(lh)
-            .min(lw);
+        // The image may have an odd number of latents on a side, a tile may not.
+        let lt = (tile_px / AE_FACTOR).min(lh).min(lw) / PATCH * PATCH;
         let lo = (overlap_px / AE_FACTOR)
             .max(lt / 8)
             .min(lt.saturating_sub(1));
@@ -417,29 +437,85 @@ impl UpscaleModel for Vosr {
             )));
         }
 
+        // The autoencoder needs whole latents, and the DiT one patch of them on each side.
+        let side = |length: usize| {
+            let latent = AE_FACTOR / SCALE;
+            length.next_multiple_of(latent).max(PATCH * latent)
+        };
+        let (pw, ph) = (side(width), side(height));
+
         // RGBA8 -> planar RGB [0,1], then bicubic ×4 to the HR conditioning image.
-        let hw = width * height;
-        let mut rgb = vec![0f32; 3 * hw];
-        for i in 0..hw {
-            for c in 0..3 {
-                rgb[c * hw + i] = f32::from(rgba[i * 4 + c]) / 255.0;
-            }
-        }
-        let (ww, hh) = (width * SCALE, height * SCALE);
-        let hr = bicubic_chw(&rgb, 3, height, width, hh, ww);
+        let rgb = extended_planes(rgba, width, height, pw, ph);
+        let (ww, hh) = (pw * SCALE, ph * SCALE);
+        let hr = bicubic_chw(&rgb, 3, ph, pw, hh, ww);
 
         let img = self.run(&hr, hh, ww, opts, seed, on_progress)?;
         let vals = img.to_dtype(DType::F32)?.flatten_all()?.to_vec1::<f32>()?;
 
+        // Back to RGBA8, without what the image was extended by.
         let plane = hh * ww;
-        let mut out = vec![0u8; plane * 4];
-        for i in 0..plane {
-            for c in 0..3 {
-                let v = vals[c * plane + i].clamp(0.0, 1.0);
-                out[i * 4 + c] = (v * 255.0 + 0.5) as u8;
+        let (ow, oh) = (width * SCALE, height * SCALE);
+        let mut out = Vec::with_capacity(ow * oh * 4);
+        for y in 0..oh {
+            for x in 0..ow {
+                for c in 0..3 {
+                    let v = vals[c * plane + y * ww + x].clamp(0.0, 1.0);
+                    out.push((v * 255.0 + 0.5) as u8);
+                }
+                out.push(255);
             }
-            out[i * 4 + 3] = 255;
         }
-        Ok((out, ww, hh))
+        Ok((out, ow, oh))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use candle_core::{DType, Device, Result};
+    use candle_nn::VarBuilder;
+
+    use super::{Dinov2, Dit, Encoder, LightDecoder, Vosr, extended_planes};
+    use crate::model::{UpscaleModel as _, UpscaleOptions};
+
+    #[test]
+    fn an_image_is_extended_by_its_last_pixels() {
+        // Two columns and two rows, extended by one of each.
+        let image = [
+            [0, 51, 255, 9],
+            [51, 102, 0, 9],
+            [102, 153, 51, 9],
+            [153, 204, 102, 9],
+        ];
+        let planes = extended_planes(image.as_flattened(), 2, 2, 3, 3);
+        let expected = [
+            [0.0, 0.2, 0.2, 0.4, 0.6, 0.6, 0.4, 0.6, 0.6],
+            [0.2, 0.4, 0.4, 0.6, 0.8, 0.8, 0.6, 0.8, 0.8],
+            [1.0, 0.0, 0.0, 0.2, 0.4, 0.4, 0.2, 0.4, 0.4],
+        ];
+        assert_eq!(planes, expected.as_flattened());
+    }
+
+    /// Zero weights are enough: a size the network cannot join fails whatever the weights are.
+    #[test]
+    fn odd_sides_need_no_whole_patches() -> Result<()> {
+        let device = Device::Cpu;
+        let weights = VarBuilder::zeros(DType::F32, &device);
+        let model = Vosr {
+            dit: Dit::new(weights.clone(), device.clone(), DType::F32)?,
+            encoder: Encoder::new(weights.clone())?,
+            decoder: LightDecoder::new(weights.clone())?,
+            dino: Dinov2::new(weights, &device, DType::F32)?,
+            device,
+            dtype: DType::F32,
+        };
+        let opts = UpscaleOptions {
+            steps: 1,
+            overlap: 0,
+            ..UpscaleOptions::default()
+        };
+        let (out, width, height) = model.upscale_rgba(&[0; 9 * 4], 1, 9, &opts, 0, &mut |_| {})?;
+        assert_eq!((width, height), (4, 9 * 4));
+        assert_eq!(out.len(), width * height * 4);
+        Ok(())
     }
 }
