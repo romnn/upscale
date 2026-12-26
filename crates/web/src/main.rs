@@ -10,8 +10,8 @@ use app::App;
 
 fn main() {
     std::panic::set_hook(Box::new(|info| {
-        console_error_panic_hook::hook(info);
         crash::show(&info.to_string());
+        console_error_panic_hook::hook(info);
     }));
     let _ = console_log::init_with_level(log::Level::Info);
     leptos::mount::mount_to_body(App);

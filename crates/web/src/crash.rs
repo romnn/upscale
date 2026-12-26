@@ -14,7 +14,7 @@ pub fn show(message: &str) {
     body.set_inner_html(
         "<main><div class='notice error'><p>The upscaler stopped working, for example because the \
          GPU ran out of memory or was reset.</p><p id='crash'></p><p><a href=''>Load the page \
-         again</a> to go on. The downloaded model stays cached.</p></div></main>",
+         again</a> to go on.</p></div></main>",
     );
     if let Some(details) = document.get_element_by_id("crash") {
         details.set_text_content(Some(message));

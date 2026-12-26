@@ -3,8 +3,8 @@
 ## Unreleased
 
 - **The browser app ends a run when another image is chosen or "Stop" is pressed.** The old result
-  appeared beside the new image. It refuses images above 16.7 megapixels when they are chosen, shows
-  the number of tiles before a run, and says so when it crashed or lost the GPU.
+  appeared beside the new image. It refuses images of more than 4096x4096 pixels when they are
+  chosen, shows the number of tiles before a run, and says so when it crashed or lost the GPU.
 - **Transparent images keep their transparency.** The result was opaque, and what lies under
   transparent pixels, usually black, showed. JPEG output is put on white.
 - **SD x4 runs each tile once.** An image of up to 128 px ran two or four times and came out as the

@@ -16,6 +16,7 @@
 )]
 use burn::tensor::{Device, DeviceKind};
 use sd_upscale::pipeline::{UpscaleOptions, Upscaler};
+use std::ops::ControlFlow;
 use std::time::Instant;
 
 const SNAP: &str = "dev/upscale-experiments/cache/hf/models--stabilityai--\
@@ -87,8 +88,10 @@ fn main() {
     let t = Instant::now();
     let (out, ow, oh) = pollster::block_on(up.upscale_rgba(&rgba, w, h, &opts, &mut |p| {
         eprint!("\r  {:.0}%   ", p * 100.0);
+        ControlFlow::Continue(())
     }))
-    .expect("upscale");
+    .expect("upscale")
+    .expect("the callback never ends the run");
     eprintln!("\n  done in {:.1}s", t.elapsed().as_secs_f32());
 
     image::RgbaImage::from_raw(ow as u32, oh as u32, out)

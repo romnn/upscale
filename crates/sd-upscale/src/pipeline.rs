@@ -5,6 +5,8 @@
 //! DDIM loop of `unet(cat[latents, image]) → step`, and finally
 //! `vae.decode(latents / scaling_factor)` mapped back to `[0,1]`.
 
+use std::ops::ControlFlow;
+
 use burn::module::{Module, ModuleMapper, Param};
 use burn::tensor::{Device, FloatDType, Tensor, TensorData};
 use tiling::{Batch, Canvas};
@@ -205,7 +207,11 @@ impl Upscaler {
         self.decode_latents(latents)
     }
 
-    /// Upscale an RGBA8 image ×4. `on_progress` receives values in `[0, 1]`.
+    /// Upscale an RGBA8 image ×4, or return `None` if `on_progress` ended the run.
+    ///
+    /// `on_progress` receives the part that is done, from 0 to 1, after every tile, and decides
+    /// whether the run goes on. That is the way to end one: a future dropped while it reads a tile
+    /// leaves the GPU's staging buffer mapped, and the next run that gets the buffer fails.
     ///
     /// Full model: tiled diffusion. Without a UNet loaded: nearest-neighbour ×4
     /// placeholder.
@@ -219,13 +225,13 @@ impl Upscaler {
         width: usize,
         height: usize,
         opts: &UpscaleOptions,
-        on_progress: &mut dyn FnMut(f32),
-    ) -> Result<(Vec<u8>, usize, usize), String> {
+        on_progress: &mut dyn FnMut(f32) -> ControlFlow<()>,
+    ) -> Result<Option<(Vec<u8>, usize, usize)>, String> {
         if rgba.len() != width * height * 4 {
             return Err(format!("rgba len {} != {width}x{height}x4", rgba.len()));
         }
         if !self.is_full() {
-            return Ok(nearest_x4(rgba, width, height, on_progress));
+            return Ok(Some(nearest_x4(rgba, width, height)));
         }
 
         let (ow, oh) = (width * SCALE, height * SCALE);
@@ -264,14 +270,16 @@ impl Upscaler {
             let per_tile = colors.len() / batch.len();
             for (tile, colors) in batch.iter().zip(colors.chunks_exact(per_tile)) {
                 canvas.add(tile.enlarged(SCALE), colors);
-                done += 1;
-                on_progress(done as f32 / tiles.len() as f32);
+            }
+            done += batch.len();
+            if on_progress(done as f32 / tiles.len() as f32).is_break() {
+                return Ok(None);
             }
         }
 
         let mut out = canvas.finish();
         tiling::keep_alpha(rgba, width, height, SCALE, &mut out);
-        Ok((out, ow, oh))
+        Ok(Some((out, ow, oh)))
     }
 }
 
@@ -287,12 +295,7 @@ impl ModuleMapper for WeightCaster {
     }
 }
 
-fn nearest_x4(
-    rgba: &[u8],
-    width: usize,
-    height: usize,
-    on_progress: &mut dyn FnMut(f32),
-) -> (Vec<u8>, usize, usize) {
+fn nearest_x4(rgba: &[u8], width: usize, height: usize) -> (Vec<u8>, usize, usize) {
     let (ow, oh) = (width * SCALE, height * SCALE);
     let mut out = vec![0u8; ow * oh * 4];
     for y in 0..oh {
@@ -303,7 +306,6 @@ fn nearest_x4(
             let di = (y * ow + x) * 4;
             out[di..di + 4].copy_from_slice(&rgba[si..si + 4]);
         }
-        on_progress((y + 1) as f32 / oh as f32);
     }
     (out, ow, oh)
 }

@@ -5,14 +5,17 @@
 //! `getImageData` for raw RGBA8. Encoding for preview/download is the
 //! reverse: RGBA8 -> `putImageData` -> `canvas.toBlob("image/png")`.
 
+use sd_upscale::pipeline::SCALE;
 use wasm_bindgen::{Clamped, JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{Blob, CanvasRenderingContext2d, HtmlCanvasElement, ImageBitmap, ImageData, Url};
 
-/// The most pixels, and the longest side, that a canvas may have in current desktop browsers. The
-/// upscaled image has to fit into one.
-const MAX_CANVAS_PIXELS: u64 = 16_384 * 16_384;
-const MAX_CANVAS_SIDE: u32 = 32_767;
+/// The most pixels, and the longest side, that an image may have.
+///
+/// The upscaled one has to fit into a canvas, which is at most 16384x16384 pixels large and 65535
+/// long in Chrome and Edge.
+const MAX_PIXELS: usize = (16_384 / SCALE) * (16_384 / SCALE);
+const MAX_SIDE: usize = 65_535 / SCALE;
 
 /// An image file that the page shows, freed with this value.
 pub struct Picture {
@@ -75,8 +78,8 @@ fn new_canvas(
 
 /// Decode an uploaded file (any format the browser understands) into RGBA8.
 ///
-/// Refuses an image that is too large to show once it is upscaled by `scale`.
-pub async fn decode(blob: &Blob, scale: u32) -> Result<Original, String> {
+/// Refuses an image that is too large to show once it is upscaled.
+pub async fn decode(blob: &Blob) -> Result<Original, String> {
     let window = web_sys::window().ok_or("no window")?;
     let bitmap_promise = window.create_image_bitmap_with_blob(blob).map_err(js_err)?;
     let bitmap: ImageBitmap = JsFuture::from(bitmap_promise)
@@ -87,13 +90,12 @@ pub async fn decode(blob: &Blob, scale: u32) -> Result<Original, String> {
 
     let width = bitmap.width();
     let height = bitmap.height();
-    let upscaled = u64::from(width) * u64::from(height) * u64::from(scale * scale);
-    if upscaled > MAX_CANVAS_PIXELS || width.max(height) > MAX_CANVAS_SIDE / scale {
+    let pixels = width as usize * height as usize;
+    if pixels > MAX_PIXELS || width.max(height) as usize > MAX_SIDE {
+        bitmap.close();
         return Err(format!(
-            "an image of {width} x {height} pixels is too large. This page upscales images of up to \
-             {:.1} megapixels and {} pixels on each side",
-            (MAX_CANVAS_PIXELS / u64::from(scale * scale)) as f64 / 1e6,
-            MAX_CANVAS_SIDE / scale
+            "an image of {width} x {height} pixels is too large. The limit is {MAX_PIXELS} pixels, \
+             as in 4096 x 4096, and {MAX_SIDE} on one side"
         ));
     }
     let (_canvas, ctx) = new_canvas(width, height)?;

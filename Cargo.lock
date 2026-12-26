@@ -8211,7 +8211,7 @@ dependencies = [
  "burn",
  "console_error_panic_hook",
  "console_log",
- "futures-util",
+ "futures",
  "getrandom 0.4.4",
  "js-sys",
  "leptos",
