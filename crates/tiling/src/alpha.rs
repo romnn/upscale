@@ -15,7 +15,7 @@ pub fn keep_alpha(rgba: &[u8], width: usize, height: usize, factor: usize, upsca
     };
     for (y, row) in upscaled.chunks_exact_mut(width * factor * 4).enumerate() {
         let (top, bottom, down) = between(y, height);
-        for (x, pixel) in row.chunks_exact_mut(4).enumerate() {
+        for (x, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let (left, right, across) = between(x, width);
             let mix = |y: usize| alpha(left, y) * (1.0 - across) + alpha(right, y) * across;
             pixel[3] = (mix(top) * (1.0 - down) + mix(bottom) * down + 0.5) as u8;
@@ -33,10 +33,11 @@ mod tests {
         let rgba = [9, 9, 9, 255, 9, 9, 9, 0];
         let mut upscaled = [7; 8 * 4 * 4];
         keep_alpha(&rgba, 2, 1, 4, &mut upscaled);
-        for row in upscaled.chunks_exact(8 * 4) {
+        for row in upscaled.as_chunks::<{ 8 * 4 }>().0 {
             let alphas: Vec<u8> = row.iter().skip(3).step_by(4).copied().collect();
             assert_eq!(alphas, [255, 255, 223, 159, 96, 32, 0, 0]);
-            assert!(row.chunks_exact(4).all(|pixel| pixel[..3] == [7; 3]));
+            let (pixels, _) = row.as_chunks::<4>();
+            assert!(pixels.iter().all(|pixel| pixel[..3] == [7; 3]));
         }
     }
 
