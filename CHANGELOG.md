@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **The CLI works without a GPU by default.** `--dtype` defaults to `f32` where neither CUDA nor
+  Metal is found, since the CPU cannot compute in `bf16`; on a GPU it stays `bf16`.
+- **A wrong input or output path is reported before anything is downloaded.** The input is decoded
+  and the output format checked first; the output name has to end in `.png`, `.jpg` or `.jpeg`.
+- **Photos keep their orientation and colors.** The CLI turns a photo as its orientation tag says
+  and writes the color profile of the input to the output.
 - **Downloaded weights are verified against pinned digests.** The CLI fetches each weight from a
   fixed Hugging Face revision and keeps it only when its SHA-256 matches, so a cut-off or corrupted
   download is never cached. Weights cached by an earlier version are downloaded once more; the old
