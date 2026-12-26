@@ -33,13 +33,13 @@ candle-core = { version = "0.10", default-features = false }
 # Only the models build neural-net layers.
 candle-nn = { version = "0.10", default-features = false, optional = true }
 candle-flash-attn = { version = "0.10", optional = true }
-tiling = { workspace = true, optional = true }
+tiling = { workspace = true }
 
 [features]
 default = ["sdx4", "vosr", "tvt"]
-sdx4 = ["dep:candle-nn", "dep:tiling"]
-vosr = ["dep:candle-nn", "dep:tiling"]
-tvt = ["dep:candle-nn", "dep:tiling"]
+sdx4 = ["dep:candle-nn"]
+vosr = ["dep:candle-nn"]
+tvt = ["dep:candle-nn"]
 cuda = ["candle-core/cuda", "candle-nn?/cuda"]
 # FlashAttention kernels for VOSR on CUDA. VOSR is their only user, so the
 # feature turns it on rather than building kernels nothing calls.

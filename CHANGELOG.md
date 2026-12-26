@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Transparent images keep their transparency.** The result was opaque, and what lies under
+  transparent pixels, usually black, showed. JPEG output is put on white.
 - **SD x4 runs each tile once.** An image of up to 128 px ran two or four times and came out as the
   mean of the results, which was softer than one of them.
 - **SD x4 tiles fade into each other** over the pixels they share, and start from the same noise.

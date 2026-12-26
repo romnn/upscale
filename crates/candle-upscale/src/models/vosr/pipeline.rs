@@ -384,7 +384,7 @@ impl UpscaleModel for Vosr {
         SCALE
     }
 
-    fn upscale_rgba(
+    fn upscale_colors(
         &self,
         rgba: &[u8],
         width: usize,
@@ -392,14 +392,7 @@ impl UpscaleModel for Vosr {
         opts: &UpscaleOptions,
         seed: u64,
         on_progress: &mut dyn FnMut(f32),
-    ) -> Result<(Vec<u8>, usize, usize)> {
-        if rgba.len() != width * height * 4 {
-            return Err(candle_core::Error::Msg(format!(
-                "rgba len {} != {width}x{height}x4",
-                rgba.len()
-            )));
-        }
-
+    ) -> Result<Vec<u8>> {
         // The autoencoder needs whole latents, and the DiT one patch of them on each side.
         let side = |length: usize| {
             let latent = AE_FACTOR / SCALE;
@@ -428,7 +421,7 @@ impl UpscaleModel for Vosr {
                 out.push(255);
             }
         }
-        Ok((out, ow, oh))
+        Ok(out)
     }
 }
 
@@ -479,6 +472,7 @@ mod tests {
         let (out, width, height) = model.upscale_rgba(&[0; 9 * 4], 1, 9, &opts, 0, &mut |_| {})?;
         assert_eq!((width, height), (4, 9 * 4));
         assert_eq!(out.len(), width * height * 4);
+        assert!(out.iter().skip(3).step_by(4).all(|&alpha| alpha == 0));
         Ok(())
     }
 }

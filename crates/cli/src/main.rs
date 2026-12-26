@@ -16,7 +16,10 @@ use anyhow::{Context, anyhow, bail};
 use clap::Parser;
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::PngEncoder;
-use image::{DynamicImage, ImageDecoder, ImageEncoder, ImageFormat, ImageReader};
+use image::{
+    DynamicImage, ImageDecoder, ImageEncoder, ImageFormat, ImageReader, Rgb, RgbImage, Rgba,
+    RgbaImage,
+};
 use indicatif::{HumanBytes, ProgressBar, ProgressStyle};
 
 mod download;
@@ -316,7 +319,7 @@ fn scale_desc(w: usize, h: usize, args: &Args) -> String {
     }
 }
 
-fn center_crop(img: image::RgbaImage, crop: u32) -> image::RgbaImage {
+fn center_crop(img: RgbaImage, crop: u32) -> RgbaImage {
     let (iw, ih) = (img.width(), img.height());
     let (cw, ch) = (crop.min(iw), crop.min(ih));
     let (cx, cy) = ((iw - cw) / 2, (ih - ch) / 2);
@@ -351,7 +354,7 @@ fn progress_bar(quiet: bool) -> anyhow::Result<Option<ProgressBar>> {
 
 /// The image that goes into the model.
 struct Input {
-    image: image::RgbaImage,
+    image: RgbaImage,
     /// The color profile that says what the pixels mean, for the output to carry too.
     icc_profile: Option<Vec<u8>>,
 }
@@ -447,9 +450,7 @@ fn create_output_parent(output: &Path) -> anyhow::Result<()> {
 ///
 /// On the default (non-`--fast`) path the model's full ×4 output is downsampled
 /// by `4/scale` here so the saved image lands at the requested net `--scale` —
-/// supersampling, which also anti-aliases. JPEG can't encode an alpha channel, so
-/// the alpha is dropped for JPEG output — the upscaled image is fully opaque, so
-/// nothing is lost.
+/// supersampling, which also anti-aliases. JPEG has no transparency, so its image is put on white.
 fn write_output(
     args: &Args,
     format: ImageFormat,
@@ -458,24 +459,24 @@ fn write_output(
     ow: usize,
     oh: usize,
 ) -> anyhow::Result<()> {
-    let img =
-        image::RgbaImage::from_raw(ow as u32, oh as u32, out).context("assemble output image")?;
+    let img = RgbaImage::from_raw(ow as u32, oh as u32, out).context("assemble output image")?;
     let shrink = args.post_shrink();
     let img = if shrink > 1.0 {
         let (dw, dh) = (shrink_dim(ow as u32, shrink), shrink_dim(oh as u32, shrink));
         if !args.quiet {
             eprintln!("supersample: downsampling output {ow}×{oh} → {dw}×{dh}");
         }
-        image::imageops::resize(&img, dw, dh, image::imageops::FilterType::Lanczos3)
+        resize(img, dw, dh)
     } else {
         img
     };
     let (ow, oh) = (img.width(), img.height());
-    let img = DynamicImage::ImageRgba8(img);
     let mut bytes = Vec::new();
     if format == ImageFormat::Jpeg {
+        let img = DynamicImage::ImageRgb8(on_white(&img));
         encode(&img, JpegEncoder::new(&mut bytes), icc_profile)?;
     } else {
+        let img = DynamicImage::ImageRgba8(img);
         encode(&img, PngEncoder::new(&mut bytes), icc_profile)?;
     }
     std::fs::write(&args.output, bytes)
@@ -484,6 +485,35 @@ fn write_output(
         eprintln!("wrote {} ({ow}×{oh})", args.output.display());
     }
     Ok(())
+}
+
+/// Resizes an image for viewing: the color of a pixel counts as much as the pixel is opaque.
+fn resize(mut img: RgbaImage, width: u32, height: u32) -> RgbaImage {
+    for Rgba([red, green, blue, alpha]) in img.pixels_mut() {
+        for color in [red, green, blue] {
+            *color = ((u32::from(*color) * u32::from(*alpha) + 127) / 255) as u8;
+        }
+    }
+    let filter = image::imageops::FilterType::Lanczos3;
+    let mut img = image::imageops::resize(&img, width, height, filter);
+    for Rgba([red, green, blue, alpha]) in img.pixels_mut() {
+        let alpha = u32::from(*alpha);
+        for color in [red, green, blue] {
+            let whole = (u32::from(*color) * 255 + alpha / 2).checked_div(alpha);
+            *color = whole.unwrap_or(0).min(255) as u8;
+        }
+    }
+    img
+}
+
+/// Puts an image on a white background.
+fn on_white(img: &RgbaImage) -> RgbImage {
+    RgbImage::from_fn(img.width(), img.height(), |x, y| {
+        let Rgba([red, green, blue, alpha]) = *img.get_pixel(x, y);
+        let alpha = u32::from(alpha);
+        Rgb([red, green, blue]
+            .map(|color| ((u32::from(color) * alpha + 255 * (255 - alpha) + 127) / 255) as u8))
+    })
 }
 
 /// Encodes an image with the color profile its pixels are in.
@@ -643,10 +673,13 @@ fn run_upscale(args: Args) -> anyhow::Result<()> {
 mod tests {
     use std::path::Path;
 
+    use clap::Parser as _;
     use image::codecs::jpeg::JpegEncoder;
-    use image::{DynamicImage, ImageEncoder as _, ImageFormat};
+    use image::{DynamicImage, ImageEncoder as _, ImageFormat, Rgba, RgbaImage};
 
-    use super::{check_writable, create_output_parent, decode, encode, output_format};
+    use super::{
+        Cli, check_writable, create_output_parent, decode, encode, output_format, write_output,
+    };
 
     #[test]
     fn accepts_output_filename_without_parent() -> anyhow::Result<()> {
@@ -674,6 +707,36 @@ mod tests {
         std::fs::write(&output, "an earlier result")?;
         check_writable(&output)?;
         assert_eq!(std::fs::read(&output)?, b"an earlier result");
+        Ok(())
+    }
+
+    /// What lies under transparent pixels does not show, also where the image is made smaller.
+    #[test]
+    fn transparent_pixels_have_no_color() -> anyhow::Result<()> {
+        // White, black that is transparent, and black that is half transparent.
+        let bands = [[255; 4], [0; 4], [0, 0, 0, 128]];
+        let img = RgbaImage::from_fn(96, 32, |x, _| Rgba(bands[x as usize / 32]));
+        let folder = tempfile::tempdir()?;
+        let written = |name: &str, format| -> anyhow::Result<DynamicImage> {
+            let output = folder.path().join(name);
+            let mut args = Cli::try_parse_from(["upscale", "--scale", "2"])?.upscale;
+            args.output.clone_from(&output);
+            write_output(&args, format, None, img.to_vec(), 96, 32)?;
+            Ok(image::open(output)?)
+        };
+
+        let png = written("out.png", ImageFormat::Png)?.into_rgba8();
+        assert_eq!(png.dimensions(), (48, 16));
+        for (x, _, &Rgba([red, _, _, alpha])) in png.enumerate_pixels() {
+            assert!(x > 20 || alpha == 0 || red == 255, "{red} at {x}");
+        }
+        assert_eq!([8, 24, 40].map(|x| png.get_pixel(x, 8)[3]), [255, 0, 128]);
+
+        let jpeg = written("out.jpg", ImageFormat::Jpeg)?.into_rgb8();
+        for (x, white) in [(8, 255_u8), (24, 255), (40, 127)] {
+            let [red, ..] = jpeg.get_pixel(x, 8).0;
+            assert!(red.abs_diff(white) < 3, "{red} at {x}");
+        }
         Ok(())
     }
 

@@ -25,5 +25,6 @@ fn odd_sides_need_no_multiple_of_eight() -> Result<(), String> {
     let (out, width, height) = pollster::block_on(run)?;
     assert_eq!((width, height), (4, 36));
     assert_eq!(out.len(), 4 * 36 * 4);
+    assert!(out.iter().skip(3).step_by(4).all(|&alpha| alpha == 0));
     Ok(())
 }

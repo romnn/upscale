@@ -2,10 +2,12 @@
 //!
 //! Plain Rust on host memory, so that the candle and the burn port of a model share it.
 
+mod alpha;
 mod batch;
 mod canvas;
 mod noise;
 
+pub use alpha::keep_alpha;
 pub use batch::Batch;
 pub use canvas::Canvas;
 pub use noise::gaussian;

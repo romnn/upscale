@@ -268,7 +268,9 @@ impl Upscaler {
             }
         }
 
-        Ok((canvas.finish(), ow, oh))
+        let mut out = canvas.finish();
+        tiling::keep_alpha(rgba, width, height, SCALE, &mut out);
+        Ok((out, ow, oh))
     }
 }
 
