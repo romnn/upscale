@@ -26,8 +26,11 @@ console_error_panic_hook = "0.1"
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
+# Ends a run whose image was replaced.
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 
 sd-upscale = { workspace = true, features = ["wgpu"] }
+tiling = { workspace = true }
 # Only for the `Wgpu`/`WgpuDevice`/async-setup types used directly by
 # `src/gpu.rs` and `src/app.rs`.
 # The workspace dependency keeps it on `sd-upscale`'s `burn`, so both resolve to the same instance.

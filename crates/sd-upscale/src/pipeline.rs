@@ -16,7 +16,8 @@ use crate::weights::{load_embed_bytes, load_unet_bytes, load_vae_decoder_bytes};
 
 /// VAE latent scaling factor for the x4 upscaler (`vae.config.scaling_factor`).
 const SCALING_FACTOR: f64 = 0.08333;
-const SCALE: usize = 4;
+/// How many times as wide and as high the result is.
+pub const SCALE: usize = 4;
 
 /// Tunables exposed to the UI. Defaults mirror the reference pipeline's fast path.
 #[derive(Clone, Debug)]
