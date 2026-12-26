@@ -43,7 +43,7 @@ pub fn gaussian(seed: u64, n: usize) -> Vec<f32> {
 
 /// Returns the part `tile` covers of `channels` planes of [`gaussian`] noise, each as large as an
 /// image of `width`x`height`.
-pub fn gaussian_tile(
+pub(crate) fn gaussian_tile(
     seed: u64,
     channels: usize,
     width: usize,
@@ -74,6 +74,7 @@ mod tests {
             y: 2,
             width: 3,
             height: 2,
+            ..Tile::default()
         };
         let expected: Vec<f32> = [11, 16, 31, 36]
             .into_iter()

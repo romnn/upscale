@@ -22,8 +22,6 @@ use std::time::Instant;
 use candle_core::{DType, Tensor};
 use candle_upscale::model::LoadConfig;
 
-/// `n` standard-normal `f32` samples, deterministic in `seed`.
-///
 fn write_f32(path: &Path, data: &[f32]) {
     let mut bytes = Vec::with_capacity(data.len() * 4);
     for &v in data {
@@ -79,16 +77,16 @@ fn main() {
     let (w, h) = (tile.width() as usize, tile.height() as usize);
     let rgba = tile.into_raw();
 
-    // low_res01: [3, h, w] in [0,1] (drop alpha), CHW.
-    let hw = w * h;
-    let mut low = vec![0f32; 3 * hw];
-    for i in 0..hw {
-        for c in 0..3 {
-            low[c * hw + i] = f32::from(rgba[i * 4 + c]) / 255.0;
-        }
-    }
-    let init = tiling::gaussian(seed, 4 * hw);
-    let lrn = tiling::gaussian(seed ^ 0xA5A5_A5A5, 3 * hw);
+    let whole = tiling::Tile {
+        width: w,
+        height: h,
+        ..tiling::Tile::default()
+    };
+    let tiling::Batch {
+        image: low,
+        latents: init,
+        image_noise: lrn,
+    } = tiling::Batch::new(&[whole], &rgba, w, h, seed);
 
     write_f32(&out.join("lowres.bin"), &low);
     write_f32(&out.join("init.bin"), &init);

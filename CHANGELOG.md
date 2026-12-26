@@ -3,9 +3,9 @@
 ## Unreleased
 
 - **SD x4 runs each tile once.** An image of up to 128 px ran two or four times and came out as the
-  mean of the results; it is sharper now and done in half the time or less.
-- **SD x4 tiles no longer leave lines.** Overlapping tiles fade into each other and start from the
-  same noise.
+  mean of the results, which was softer than one of them.
+- **SD x4 tiles fade into each other** over the pixels they share, and start from the same noise.
+  Their edges showed as lines.
 - **SD x4 needs much less memory for large images,** under a gigabyte for the result of a photo with
   12 megapixels.
 - **The CLI works without a GPU by default.** `--dtype` defaults to `f32` where neither CUDA nor

@@ -2,17 +2,16 @@
 //!
 //! Plain Rust on host memory, so that the candle and the burn port of a model share it.
 
+mod batch;
 mod canvas;
 mod noise;
 
+pub use batch::Batch;
 pub use canvas::Canvas;
-pub use noise::{gaussian, gaussian_tile};
-
-/// Variance of the Gaussian that [`fade`] follows, for a tile of length 1.
-const FADE_VARIANCE: f64 = 0.01;
+pub use noise::gaussian;
 
 /// A part of an image, in pixels.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Tile {
     /// The left column.
     pub x: usize,
@@ -22,6 +21,14 @@ pub struct Tile {
     pub width: usize,
     /// The number of rows.
     pub height: usize,
+    /// The columns shared with the tile to the left.
+    pub left: usize,
+    /// The columns shared with the tile to the right.
+    pub right: usize,
+    /// The rows shared with the tile above.
+    pub above: usize,
+    /// The rows shared with the tile below.
+    pub below: usize,
 }
 
 impl Tile {
@@ -33,22 +40,11 @@ impl Tile {
             y: self.y * factor,
             width: self.width * factor,
             height: self.height * factor,
+            left: self.left * factor,
+            right: self.right * factor,
+            above: self.above * factor,
+            below: self.below * factor,
         }
-    }
-
-    /// Returns the tile's colors in the RGBA8 image `rgba` of `image_width` columns, as planar RGB
-    /// in `[0, 1]`.
-    pub fn rgb(self, rgba: &[u8], image_width: usize) -> Vec<f32> {
-        let mut planes = Vec::with_capacity(3 * self.width * self.height);
-        for channel in 0..3 {
-            for y in self.y..self.y + self.height {
-                let row = y * image_width + self.x;
-                planes.extend(
-                    (row..row + self.width).map(|i| f32::from(rgba[i * 4 + channel]) / 255.0),
-                );
-            }
-        }
-        planes
     }
 }
 
@@ -60,18 +56,31 @@ impl Tile {
 pub fn tiles(width: usize, height: usize, side: usize, overlap: usize) -> Vec<Tile> {
     let side = side.max(8);
     let overlap = overlap.min(side / 2);
-    let columns = positions(width, side, overlap);
-    positions(height, side, overlap)
-        .into_iter()
-        .flat_map(|y| {
-            columns.iter().map(move |&x| Tile {
+    let xs = positions(width, side, overlap);
+    let ys = positions(height, side, overlap);
+    // How much the tiles that start at one position and at the next share.
+    let shared = |starts: &[usize], i: usize| {
+        starts
+            .get(i)
+            .zip(starts.get(i + 1))
+            .map_or(0, |(start, next)| start + side - next)
+    };
+    let mut tiles = Vec::with_capacity(xs.len() * ys.len());
+    for (row, &y) in ys.iter().enumerate() {
+        for (column, &x) in xs.iter().enumerate() {
+            tiles.push(Tile {
                 x,
                 y,
                 width: side.min(width),
                 height: side.min(height),
-            })
-        })
-        .collect()
+                left: column.checked_sub(1).map_or(0, |i| shared(&xs, i)),
+                right: shared(&xs, column),
+                above: row.checked_sub(1).map_or(0, |i| shared(&ys, i)),
+                below: shared(&ys, row),
+            });
+        }
+    }
+    tiles
 }
 
 /// Returns where the tiles of length `side` that cover `length` start, each once.
@@ -79,18 +88,6 @@ pub fn positions(length: usize, side: usize, overlap: usize) -> Vec<usize> {
     let last = length.saturating_sub(side);
     let stride = side.saturating_sub(overlap).max(1);
     (0..last).step_by(stride).chain([last]).collect()
-}
-
-/// Returns how much each pixel along one side of a tile counts where tiles overlap: a Gaussian that
-/// leaves next to nothing at the edges, so that no edge shows in the image.
-pub fn fade(length: usize) -> Vec<f64> {
-    let middle = (length as f64 - 1.0) / 2.0;
-    (0..length)
-        .map(|i| {
-            let distance = (i as f64 - middle) / length as f64;
-            (-distance.powi(2) / (2.0 * FADE_VARIANCE)).exp()
-        })
-        .collect()
 }
 
 #[cfg(test)]
@@ -110,29 +107,29 @@ mod tests {
     #[test]
     fn a_small_image_is_one_tile() {
         let whole = Tile {
-            x: 0,
-            y: 0,
             width: 40,
             height: 3,
+            ..Tile::default()
         };
         assert_eq!(tiles(40, 3, 128, 16), [whole]);
     }
 
     #[test]
-    fn a_tile_reads_its_colors_plane_by_plane() {
-        // Three columns and two rows, whose bytes count up.
-        let rgba: Vec<u8> = (0..24).collect();
-        let tile = Tile {
-            x: 1,
-            y: 1,
-            width: 2,
-            height: 1,
-        };
-        let bytes: Vec<f32> = tile
-            .rgb(&rgba, 3)
+    fn a_tile_knows_what_its_neighbors_share() {
+        let shared: Vec<_> = tiles(300, 129, 128, 16)
             .iter()
-            .map(|c| (c * 255.0).round())
+            .map(|tile| (tile.left, tile.right, tile.above, tile.below))
             .collect();
-        assert_eq!(bytes, [16.0, 20.0, 17.0, 21.0, 18.0, 22.0]);
+        assert_eq!(
+            shared,
+            [
+                (0, 16, 0, 127),
+                (16, 68, 0, 127),
+                (68, 0, 0, 127),
+                (0, 16, 127, 0),
+                (16, 68, 127, 0),
+                (68, 0, 127, 0),
+            ]
+        );
     }
 }
