@@ -413,10 +413,13 @@ pub struct UpBlock {
 }
 
 impl UpBlock {
+    /// Joins `skips`, last one first, and upsamples to the size of `next`, which the block after
+    /// this one joins.
     fn forward(
         &self,
         mut h: Tensor<4>,
         mut skips: Vec<Tensor<4>>,
+        next: Option<&Tensor<4>>,
         temb: Tensor<2>,
         context: Tensor<3>,
     ) -> Tensor<4> {
@@ -432,8 +435,9 @@ impl UpBlock {
                 h = attn.forward(h, context.clone());
             }
         }
-        for u in &self.upsamplers {
-            h = u.forward(h);
+        for (u, next) in self.upsamplers.iter().zip(next) {
+            let [_, _, height, width] = next.dims();
+            h = u.forward_to(h, height, width);
         }
         h
     }
@@ -568,7 +572,7 @@ impl Unet {
         for ub in &self.up_blocks {
             let n = ub.resnets.len();
             let skips = res.split_off(res.len() - n);
-            h = ub.forward(h, skips, emb.clone(), context.clone());
+            h = ub.forward(h, skips, res.last(), emb.clone(), context.clone());
         }
 
         let h = silu(self.conv_norm_out.forward(h));

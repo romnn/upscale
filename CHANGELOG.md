@@ -8,6 +8,9 @@
   and the output format checked first; the output name has to end in `.png`, `.jpg` or `.jpeg`.
 - **Photos keep their orientation and colors.** The CLI turns a photo as its orientation tag says
   and writes the color profile of the input to the output.
+- **Images of every size can be upscaled.** A side under 128 px that is no multiple of 8 stopped SD x4
+  and TVT with a shape error, any odd side stopped VOSR, and so did a `--tile` that is no multiple
+  of 8.
 - **Downloaded weights are verified against pinned digests.** The CLI fetches each weight from a
   fixed Hugging Face revision and keeps it only when its SHA-256 matches, so a cut-off or corrupted
   download is never cached. Weights cached by an earlier version are downloaded once more; the old

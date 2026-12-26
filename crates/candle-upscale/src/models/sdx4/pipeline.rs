@@ -235,3 +235,35 @@ impl UpscaleModel for Sdx4 {
         Ok((normalize_to_rgba(&out, &weight, ow, oh), ow, oh))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use candle_core::{DType, Device, Result, Tensor};
+    use candle_nn::VarBuilder;
+
+    use super::{Sdx4, Unet, VaeConfig, VaeDecoder};
+    use crate::model::{UpscaleModel as _, UpscaleOptions};
+
+    /// Zero weights are enough: a size the network cannot join fails whatever the weights are.
+    #[test]
+    fn odd_sides_need_no_multiple_of_eight() -> Result<()> {
+        let device = Device::Cpu;
+        let weights = VarBuilder::zeros(DType::F32, &device);
+        let model = Sdx4 {
+            unet: Unet::new(weights.clone())?,
+            vae: VaeDecoder::new(&VaeConfig::default(), weights)?,
+            text_embed: Tensor::zeros((1, 77, 1024), DType::F32, &device)?,
+            device,
+            dtype: DType::F32,
+        };
+        let opts = UpscaleOptions {
+            steps: 1,
+            overlap: 0,
+            ..UpscaleOptions::default()
+        };
+        let (out, width, height) = model.upscale_rgba(&[0; 9 * 4], 1, 9, &opts, 0, &mut |_| {})?;
+        assert_eq!((width, height), (4, 9 * 4));
+        assert_eq!(out.len(), width * height * 4);
+        Ok(())
+    }
+}

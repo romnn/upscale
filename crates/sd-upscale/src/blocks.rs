@@ -152,7 +152,7 @@ impl AttnBlock {
     }
 }
 
-/// Nearest-neighbour 2x upsample followed by a 3x3 conv (diffusers `Upsample2D`).
+/// Nearest-neighbour upsample followed by a 3x3 conv (diffusers `Upsample2D`).
 #[derive(Module, Debug)]
 pub struct Upsample2D {
     conv: Conv2d,
@@ -170,10 +170,13 @@ impl Upsample2D {
     /// `[N, C, H, W]` -> `[N, C, 2H, 2W]`.
     pub fn forward(&self, x: Tensor<4>) -> Tensor<4> {
         let [_, _, h, w] = x.dims();
-        let x = interpolate(
-            x,
-            InterpolateOptions::new(InterpolateMode::Nearest).with_output_size([h * 2, w * 2]),
-        );
-        self.conv.forward(x)
+        self.forward_to(x, h * 2, w * 2)
+    }
+
+    /// Upsamples to `h`x`w`, which is one less than double where a side was odd before it was
+    /// halved.
+    pub(crate) fn forward_to(&self, x: Tensor<4>, h: usize, w: usize) -> Tensor<4> {
+        let options = InterpolateOptions::new(InterpolateMode::Nearest).with_output_size([h, w]);
+        self.conv.forward(interpolate(x, options))
     }
 }
