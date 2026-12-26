@@ -42,7 +42,7 @@ pub trait UpscaleModel {
     /// Upscale an RGBA8 image by [`native_scale`](Self::native_scale).
     ///
     /// `rgba` is `width`×`height`×4 bytes; `on_progress` receives a `[0, 1]`
-    /// completion fraction; `seed` makes the per-tile noise reproducible. Returns
+    /// completion fraction; `seed` makes the noise reproducible. Returns
     /// the upscaled RGBA8 buffer with its new width and height.
     ///
     /// # Errors

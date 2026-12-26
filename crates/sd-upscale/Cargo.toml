@@ -24,6 +24,7 @@ exclude_features = { add = ["cuda"] }
 burn = { workspace = true, features = ["std", "safetensors"] }
 # Reading the precomputed prompt-embedding tensor from bytes (pure Rust, wasm-ok).
 safetensors = "0.8"
+tiling = { workspace = true }
 
 [dev-dependencies]
 # Tests run on the CPU (Flex) backend so `cargo test` works with no GPU/toolkit.

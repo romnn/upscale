@@ -2,9 +2,9 @@
 members = ["crates/*"]
 resolver = "3"
 # `web` is wasm-only, so it's excluded from `default-members`: plain native
-# `cargo`/`task check`/`task test` operate on `sd-upscale`, while `task check:fc`
+# `cargo`/`task check`/`task test` operate on `sd-upscale` and `tiling`, while `task check:fc`
 # / `task lint:fc` build `web` on wasm via its `package.metadata.cargo-fc`.
-default-members = ["crates/sd-upscale"]
+default-members = ["crates/sd-upscale", "crates/tiling"]
 
 [workspace.package]
 version = "0.1.0"
@@ -17,6 +17,7 @@ repository = "https://github.com/romnn/upscale"
 [workspace.dependencies]
 sd-upscale = { path = "crates/sd-upscale" }
 candle-upscale = { path = "crates/candle-upscale", default-features = false }
+tiling = { path = "crates/tiling" }
 burn = { version = "0.22", default-features = false }
 
 [workspace.metadata.cargo-fc]

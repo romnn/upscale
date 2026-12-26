@@ -1,0 +1,13 @@
+[package]
+name = "tiling"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+readme.workspace = true
+repository.workspace = true
+description = "Cuts an image into overlapping tiles and puts the upscaled tiles together again."
+publish = false
+
+[lints]
+workspace = true

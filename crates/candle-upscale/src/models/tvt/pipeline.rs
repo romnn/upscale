@@ -13,11 +13,12 @@ use std::path::Path;
 
 use candle_core::{DType, Device, Result, Tensor};
 use candle_nn::VarBuilder;
+use tiling::Tile;
 
 use super::unet::Unet;
 use super::vae4x::{Decoder, Encoder};
 use crate::common::resize::bicubic_chw;
-use crate::common::tiling::tile_origins;
+use crate::common::tiling::fade_mask;
 use crate::model::{UpscaleModel, UpscaleOptions};
 
 /// VAE-D4 latent scaling factor (`vae.config.scaling_factor`, inherited from SD).
@@ -32,8 +33,6 @@ const TIME_STEP: i64 = 1;
 const BETA_START: f64 = 0.000_85;
 const BETA_END: f64 = 0.012;
 const NUM_TRAIN_TIMESTEPS: usize = 1000;
-/// Variance of the Gaussian latent-tile blend mask (`_gaussian_weights`).
-const BLEND_VAR: f64 = 0.01;
 
 fn io_err(context: &str, e: std::io::Error) -> candle_core::Error {
     candle_core::Error::Msg(format!("{context}: {e}"))
@@ -144,29 +143,25 @@ impl Tvt {
         lw: usize,
         opts: &UpscaleOptions,
     ) -> Result<Tensor> {
-        let (origins, th, tw, _) = tile_origins(lw, lh, opts.tile, opts.overlap);
-        if lh <= th && lw <= tw {
+        let tiles = tiling::tiles(lw, lh, opts.tile, opts.overlap);
+        if tiles.len() == 1 {
             return self.unet_forward(lq_latent);
         }
 
-        let g = gaussian_mask(th, tw, 4, &self.device, self.dtype)?;
+        let (th, tw) = (tiles[0].height, tiles[0].width);
+        let g = fade_mask(th, tw, 4, &self.device, self.dtype)?;
         let mut acc = Tensor::zeros((1, 4, lh, lw), self.dtype, &self.device)?;
         let mut wsum = acc.clone();
-        for &(y0, x0) in &origins {
-            let tile_in = lq_latent
-                .narrow(2, y0, th)?
-                .narrow(3, x0, tw)?
-                .contiguous()?;
+        for &Tile { x, y, .. } in &tiles {
+            let tile_in = lq_latent.narrow(2, y, th)?.narrow(3, x, tw)?.contiguous()?;
             let pred = (self.unet_forward(&tile_in)? * &g)?;
             acc = (acc
-                + pred.pad_with_zeros(2, y0, lh - y0 - th)?.pad_with_zeros(
-                    3,
-                    x0,
-                    lw - x0 - tw,
-                )?)?;
+                + pred
+                    .pad_with_zeros(2, y, lh - y - th)?
+                    .pad_with_zeros(3, x, lw - x - tw)?)?;
             wsum = (wsum
-                + g.pad_with_zeros(2, y0, lh - y0 - th)?
-                    .pad_with_zeros(3, x0, lw - x0 - tw)?)?;
+                + g.pad_with_zeros(2, y, lh - y - th)?
+                    .pad_with_zeros(3, x, lw - x - tw)?)?;
         }
         acc.div(&wsum)
     }
@@ -194,28 +189,29 @@ impl Tvt {
         opts: &UpscaleOptions,
     ) -> Result<Tensor> {
         let (lh, lw) = (hh / AE_FACTOR, ww / AE_FACTOR);
-        let (origins, th, tw, _) = tile_origins(lw, lh, opts.tile, opts.overlap);
-        if lh <= th && lw <= tw {
+        let tiles = tiling::tiles(lw, lh, opts.tile, opts.overlap);
+        if tiles.len() == 1 {
             return self.encoder.encode_mean(conditioning);
         }
 
-        let g = gaussian_mask(th, tw, 4, &self.device, self.dtype)?;
+        let (th, tw) = (tiles[0].height, tiles[0].width);
+        let g = fade_mask(th, tw, 4, &self.device, self.dtype)?;
         let mut acc = Tensor::zeros((1, 4, lh, lw), self.dtype, &self.device)?;
         let mut wsum = acc.clone();
-        for &(ly, lx) in &origins {
+        for &Tile { x, y, .. } in &tiles {
             let tile = conditioning
-                .narrow(2, ly * AE_FACTOR, th * AE_FACTOR)?
-                .narrow(3, lx * AE_FACTOR, tw * AE_FACTOR)?
+                .narrow(2, y * AE_FACTOR, th * AE_FACTOR)?
+                .narrow(3, x * AE_FACTOR, tw * AE_FACTOR)?
                 .contiguous()?;
             let latent = (self.encoder.encode_mean(&tile)? * &g)?;
-            let (bottom, right) = (lh - ly - th, lw - lx - tw);
+            let (bottom, right) = (lh - y - th, lw - x - tw);
             acc = (acc
                 + latent
-                    .pad_with_zeros(2, ly, bottom)?
-                    .pad_with_zeros(3, lx, right)?)?;
+                    .pad_with_zeros(2, y, bottom)?
+                    .pad_with_zeros(3, x, right)?)?;
             wsum = (wsum
-                + g.pad_with_zeros(2, ly, bottom)?
-                    .pad_with_zeros(3, lx, right)?)?;
+                + g.pad_with_zeros(2, y, bottom)?
+                    .pad_with_zeros(3, x, right)?)?;
         }
         acc.div(&wsum)
     }
@@ -230,20 +226,21 @@ impl Tvt {
         lw: usize,
         opts: &UpscaleOptions,
     ) -> Result<Tensor> {
-        let (origins, th, tw, _) = tile_origins(lw, lh, opts.tile, opts.overlap);
-        if lh <= th && lw <= tw {
+        let tiles = tiling::tiles(lw, lh, opts.tile, opts.overlap);
+        if tiles.len() == 1 {
             return self.decoder.forward(latent);
         }
 
         let (hh, ww) = (lh * AE_FACTOR, lw * AE_FACTOR);
+        let (th, tw) = (tiles[0].height, tiles[0].width);
         let (ph, pw) = (th * AE_FACTOR, tw * AE_FACTOR);
-        let g = gaussian_mask(ph, pw, 3, &self.device, self.dtype)?;
+        let g = fade_mask(ph, pw, 3, &self.device, self.dtype)?;
         let mut acc = Tensor::zeros((1, 3, hh, ww), self.dtype, &self.device)?;
         let mut wsum = acc.clone();
-        for &(ly, lx) in &origins {
-            let tile = latent.narrow(2, ly, th)?.narrow(3, lx, tw)?.contiguous()?;
+        for &Tile { x, y, .. } in &tiles {
+            let tile = latent.narrow(2, y, th)?.narrow(3, x, tw)?.contiguous()?;
             let decoded = (self.decoder.forward(&tile)? * &g)?;
-            let (py, px) = (ly * AE_FACTOR, lx * AE_FACTOR);
+            let (py, px) = (y * AE_FACTOR, x * AE_FACTOR);
             let (bottom, right) = (hh - py - ph, ww - px - pw);
             acc = (acc
                 + decoded
@@ -272,33 +269,6 @@ impl Tvt {
             .clamp(-1f32, 1f32)?;
         decoded.affine(0.5, 0.5)
     }
-}
-
-/// Gaussian blend mask `[1, channels, th, tw]` peaked at the centre.
-fn gaussian_mask(
-    th: usize,
-    tw: usize,
-    channels: usize,
-    device: &Device,
-    dtype: DType,
-) -> Result<Tensor> {
-    let axis = |len: usize| -> Vec<f64> {
-        let mid = (len as f64 - 1.0) / 2.0;
-        (0..len)
-            .map(|i| (-((i as f64 - mid) / len as f64).powi(2) / (2.0 * BLEND_VAR)).exp())
-            .collect()
-    };
-    let (ay, ax) = (axis(th), axis(tw));
-    let mut w = vec![0f32; th * tw];
-    for y in 0..th {
-        for x in 0..tw {
-            w[y * tw + x] = (ay[y] * ax[x]) as f32;
-        }
-    }
-    Tensor::from_vec(w, (1, 1, th, tw), device)?
-        .broadcast_as((1, channels, th, tw))?
-        .to_dtype(dtype)?
-        .contiguous()
 }
 
 /// Upscale by TVT's fixed ×4 factor.

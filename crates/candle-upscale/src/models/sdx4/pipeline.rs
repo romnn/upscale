@@ -9,12 +9,11 @@ use std::path::Path;
 
 use candle_core::{DType, Device, Result, Tensor};
 use candle_nn::VarBuilder;
+use tiling::{Batch, Canvas};
 
 use super::unet::Unet;
 use super::vae::{VaeConfig, VaeDecoder};
-use crate::common::noise::gaussian;
 use crate::common::scheduler::{DdimScheduler, LowResNoiser};
-use crate::common::tiling::{accumulate, normalize_to_rgba, rgba_to_tensor, tile_origins};
 use crate::model::{UpscaleModel, UpscaleOptions};
 
 /// VAE latent scaling factor for the x4 upscaler (`vae.config.scaling_factor`).
@@ -77,13 +76,6 @@ impl Sdx4 {
     /// The compute dtype (`F32` or `BF16`).
     pub fn dtype(&self) -> DType {
         self.dtype
-    }
-
-    /// Build a `[b, c, h, w]` tensor of standard-normal noise at the compute
-    /// dtype from a deterministic host RNG.
-    pub fn noise(&self, seed: u64, b: usize, c: usize, h: usize, w: usize) -> Result<Tensor> {
-        let data = gaussian(seed, b * c * h * w);
-        Tensor::from_vec(data, (b, c, h, w), &self.device)?.to_dtype(self.dtype)
     }
 
     /// Run the DDIM denoising loop for one (batched) tile, returning the final
@@ -176,63 +168,42 @@ impl UpscaleModel for Sdx4 {
             )));
         }
 
-        let full = rgba_to_tensor(rgba, width, height, &self.device, self.dtype)?;
         let (ow, oh) = (width * SCALE, height * SCALE);
-        let mut out = vec![0f32; ow * oh * 3];
-        let mut weight = vec![0f32; ow * oh];
-
-        let (origins, th, tw, total) = tile_origins(width, height, opts.tile, opts.overlap);
-        let batch = opts.batch.max(1);
+        let mut canvas = Canvas::new(ow, oh);
+        let tiles = tiling::tiles(width, height, opts.tile, opts.overlap);
         let mut done = 0;
 
-        for (chunk_idx, chunk) in origins.chunks(batch).enumerate() {
-            let tiles: Vec<Tensor> = chunk
-                .iter()
-                .map(|&(y0, x0)| full.narrow(2, y0, th)?.narrow(3, x0, tw)?.contiguous())
-                .collect::<Result<_>>()?;
-            let b = tiles.len();
-            let tile_refs: Vec<&Tensor> = tiles.iter().collect();
-            let batch_t = Tensor::cat(&tile_refs, 0)?;
-            // Per-tile noise seeded by the tile's global index, so a tile gets the
-            // same noise regardless of `--batch` (distinct init vs low-res streams).
-            let noise_batch = |c: usize, twist: u64| -> Result<Tensor> {
-                let per: Vec<Tensor> = (0..b)
-                    .map(|s| {
-                        let gi = (chunk_idx * batch + s) as u64;
-                        self.noise(seed ^ gi.wrapping_mul(0x1000_0001) ^ twist, 1, c, th, tw)
-                    })
-                    .collect::<Result<_>>()?;
-                Tensor::cat(&per.iter().collect::<Vec<_>>(), 0)
+        for batch in tiles.chunks(opts.batch.max(1)) {
+            let Batch {
+                image,
+                latents,
+                image_noise,
+            } = Batch::new(batch, rgba, width, height, seed);
+            let tensor = |planes: Vec<f32>| -> Result<Tensor> {
+                let shape = (batch.len(), (), batch[0].height, batch[0].width);
+                Tensor::from_vec(planes, shape, &self.device)?.to_dtype(self.dtype)
             };
-            let init = noise_batch(4, 0)?;
-            let lrn = noise_batch(3, 0xA5A5_A5A5)?;
-            let out_tiles =
-                self.denoise_decode(&batch_t, opts.noise_level, opts.steps, init, &lrn)?;
+            let decoded = self.denoise_decode(
+                &tensor(image)?,
+                opts.noise_level,
+                opts.steps,
+                tensor(latents)?,
+                &tensor(image_noise)?,
+            )?;
 
-            let (_, _, th4, tw4) = out_tiles.dims4()?;
-            let vals = out_tiles
+            let colors = decoded
                 .to_dtype(DType::F32)?
                 .flatten_all()?
                 .to_vec1::<f32>()?;
-
-            let per_tile = 3 * th4 * tw4;
-            for (s, &(y0, x0)) in chunk.iter().enumerate() {
-                accumulate(
-                    &mut out,
-                    &mut weight,
-                    &vals[s * per_tile..(s + 1) * per_tile],
-                    th4,
-                    tw4,
-                    ow,
-                    x0 * SCALE,
-                    y0 * SCALE,
-                );
+            let per_tile = colors.len() / batch.len();
+            for (tile, colors) in batch.iter().zip(colors.chunks_exact(per_tile)) {
+                canvas.add(tile.enlarged(SCALE), colors);
                 done += 1;
-                on_progress(done as f32 / total as f32);
+                on_progress(done as f32 / tiles.len() as f32);
             }
         }
 
-        Ok((normalize_to_rgba(&out, &weight, ow, oh), ow, oh))
+        Ok((canvas.finish(), ow, oh))
     }
 }
 

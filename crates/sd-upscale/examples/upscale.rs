@@ -82,6 +82,7 @@ fn main() {
         tile: 128, // the model's native tile size
         overlap: 16,
         batch: 1,
+        seed: 0,
     };
     let t = Instant::now();
     let (out, ow, oh) = pollster::block_on(up.upscale_rgba(&rgba, w, h, &opts, &mut |p| {

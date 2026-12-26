@@ -88,7 +88,7 @@ impl PresetChoice {
 /// smaller net `--scale` is only reachable by shrinking around this pass.
 const NATIVE_SCALE: f32 = 4.0;
 
-/// Fixed seed for the per-tile noise, so a run is reproducible.
+/// Fixed seed for the noise, so a run is reproducible.
 const SEED: u64 = 0x5D5C_A1E0;
 
 /// Multi-model image upscaler (candle).
