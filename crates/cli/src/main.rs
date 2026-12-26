@@ -14,6 +14,9 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow, bail};
 use clap::Parser;
+use image::codecs::jpeg::JpegEncoder;
+use image::codecs::png::PngEncoder;
+use image::{DynamicImage, ImageDecoder, ImageEncoder, ImageFormat, ImageReader};
 use indicatif::{HumanBytes, ProgressBar, ProgressStyle};
 
 mod download;
@@ -151,9 +154,9 @@ struct Args {
     /// Preset intent that selects a model (mutually exclusive with `--model`).
     #[arg(long, value_enum)]
     preset: Option<PresetChoice>,
-    /// Compute precision. Defaults to `bf16` (tensor cores, much faster, tiny
-    /// accuracy cost); `f32` is exact but slower. `bf16` may be unsupported on
-    /// some backends.
+    /// Compute precision. Defaults to `bf16` on a GPU (tensor cores, much faster,
+    /// tiny accuracy cost) and to `f32`, which is exact but slower, on the CPU,
+    /// which cannot compute in `bf16`.
     #[arg(long, value_enum)]
     dtype: Option<DtypeChoice>,
     /// Net output upscale factor, any value in `1 < scale ≤ 4`. The model runs a
@@ -205,7 +208,7 @@ struct Args {
     batch: Option<usize>,
     /// Center-crop the input to this many pixels before upscaling (handy for a
     /// quick single-tile benchmark).
-    #[arg(long)]
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
     crop: Option<u32>,
     /// Suppress the progress bar and all informational logging, for programmatic
     /// use. Errors are still reported (and set a non-zero exit code).
@@ -346,15 +349,21 @@ fn progress_bar(quiet: bool) -> anyhow::Result<Option<ProgressBar>> {
     Ok(Some(pb))
 }
 
-/// Load the input image and apply the model-agnostic preprocessing: optional
-/// center-crop, then — only under `--fast` — an up-front `4/scale`× downsample so
-/// the native ×4 pass lands at the requested net scale. Returns RGBA8 bytes plus
-/// width/height.
-fn prepare_input(args: &Args) -> anyhow::Result<(Vec<u8>, usize, usize)> {
+/// The image that goes into the model.
+struct Input {
+    image: image::RgbaImage,
+    /// The color profile that says what the pixels mean, for the output to carry too.
+    icc_profile: Option<Vec<u8>>,
+}
+
+/// Loads the input image as a viewer shows it, turned as its orientation tag says, and applies the
+/// model-agnostic preprocessing: optional center-crop, then, only under `--fast`, an up-front
+/// `4/scale`× downsample so the native ×4 pass lands at the requested net scale.
+fn prepare_input(args: &Args) -> anyhow::Result<Input> {
     let input = args.input_path()?;
-    let img = image::open(input)
-        .with_context(|| format!("open input {}", input.display()))?
-        .to_rgba8();
+    let (img, icc_profile) =
+        decode(input).with_context(|| format!("open input {}", input.display()))?;
+    let img = img.into_rgba8();
     let img = match args.crop {
         Some(c) => center_crop(img, c),
         None => img,
@@ -370,8 +379,57 @@ fn prepare_input(args: &Args) -> anyhow::Result<(Vec<u8>, usize, usize)> {
     } else {
         img
     };
-    let (w, h) = (img.width() as usize, img.height() as usize);
-    Ok((img.into_raw(), w, h))
+    Ok(Input {
+        image: img,
+        icc_profile,
+    })
+}
+
+/// Reads an image upright, with its color profile where that describes RGB pixels.
+///
+/// The decoder turns gray and CMYK pixels into RGB, which their own profile does not describe.
+fn decode(path: &Path) -> anyhow::Result<(DynamicImage, Option<Vec<u8>>)> {
+    let mut decoder = ImageReader::open(path)?.into_decoder()?;
+    // `image::open` refuses an image that takes too much memory in the same way.
+    let mut limits = image::Limits::default();
+    limits.reserve(decoder.total_bytes())?;
+    decoder.set_limits(limits)?;
+    let orientation = decoder.orientation()?;
+    let icc_profile = decoder
+        .icc_profile()?
+        .filter(|profile| profile.get(16..20) == Some(b"RGB "));
+    let mut img = DynamicImage::from_decoder(decoder)?;
+    img.apply_orientation(orientation);
+    Ok((img, icc_profile))
+}
+
+/// The format `--output` names by its extension.
+fn output_format(output: &Path) -> anyhow::Result<ImageFormat> {
+    match ImageFormat::from_path(output) {
+        Ok(format @ (ImageFormat::Png | ImageFormat::Jpeg)) => Ok(format),
+        _ => bail!(
+            "cannot write {}: the output name has to end in .png, .jpg or .jpeg",
+            output.display()
+        ),
+    }
+}
+
+/// Fails where the output is a file that cannot be written, or new in a directory that cannot.
+fn check_writable(output: &Path) -> anyhow::Result<()> {
+    let checked = match std::fs::metadata(output) {
+        Ok(found) if found.is_file() || found.is_dir() => {
+            std::fs::File::options().write(true).open(output).map(drop)
+        }
+        // A pipe or a device is opened only once, for the image.
+        Ok(_) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            let parent = output.parent().unwrap_or(output);
+            // An empty path is the current directory.
+            tempfile::tempfile_in(Path::new(".").join(parent)).map(drop)
+        }
+        Err(err) => Err(err),
+    };
+    checked.with_context(|| format!("cannot write {}", output.display()))
 }
 
 fn create_output_parent(output: &Path) -> anyhow::Result<()> {
@@ -385,14 +443,21 @@ fn create_output_parent(output: &Path) -> anyhow::Result<()> {
         .with_context(|| format!("create output directory {}", parent.display()))
 }
 
-/// Write the upscaled RGBA8 buffer to `--output` (PNG or JPEG, by extension).
+/// Write the upscaled RGBA8 buffer to `--output`, with the input's color profile.
 ///
 /// On the default (non-`--fast`) path the model's full ×4 output is downsampled
 /// by `4/scale` here so the saved image lands at the requested net `--scale` —
 /// supersampling, which also anti-aliases. JPEG can't encode an alpha channel, so
 /// the alpha is dropped for JPEG output — the upscaled image is fully opaque, so
 /// nothing is lost.
-fn write_output(args: &Args, out: Vec<u8>, ow: usize, oh: usize) -> anyhow::Result<()> {
+fn write_output(
+    args: &Args,
+    format: ImageFormat,
+    icc_profile: Option<Vec<u8>>,
+    out: Vec<u8>,
+    ow: usize,
+    oh: usize,
+) -> anyhow::Result<()> {
     let img =
         image::RgbaImage::from_raw(ow as u32, oh as u32, out).context("assemble output image")?;
     let shrink = args.post_shrink();
@@ -405,18 +470,32 @@ fn write_output(args: &Args, out: Vec<u8>, ow: usize, oh: usize) -> anyhow::Resu
     } else {
         img
     };
-    let (ow, oh) = (img.width() as usize, img.height() as usize);
-    create_output_parent(&args.output)?;
-    match image::ImageFormat::from_path(&args.output) {
-        Ok(image::ImageFormat::Jpeg) => image::DynamicImage::ImageRgba8(img)
-            .into_rgb8()
-            .save(&args.output),
-        _ => img.save(&args.output),
+    let (ow, oh) = (img.width(), img.height());
+    let img = DynamicImage::ImageRgba8(img);
+    let mut bytes = Vec::new();
+    if format == ImageFormat::Jpeg {
+        encode(&img, JpegEncoder::new(&mut bytes), icc_profile)?;
+    } else {
+        encode(&img, PngEncoder::new(&mut bytes), icc_profile)?;
     }
-    .with_context(|| format!("write output {}", args.output.display()))?;
+    std::fs::write(&args.output, bytes)
+        .with_context(|| format!("write output {}", args.output.display()))?;
     if !args.quiet {
         eprintln!("wrote {} ({ow}×{oh})", args.output.display());
     }
+    Ok(())
+}
+
+/// Encodes an image with the color profile its pixels are in.
+fn encode(
+    img: &DynamicImage,
+    mut encoder: impl ImageEncoder,
+    icc_profile: Option<Vec<u8>>,
+) -> anyhow::Result<()> {
+    if let Some(profile) = icc_profile {
+        encoder.set_icc_profile(profile)?;
+    }
+    img.write_with_encoder(encoder)?;
     Ok(())
 }
 
@@ -458,9 +537,6 @@ fn run_cache_clean(model: Option<ModelChoice>) -> anyhow::Result<()> {
 
 /// Run the default upscale action for `args`.
 fn run_upscale(args: Args) -> anyhow::Result<()> {
-    // Validate `--input` up front so a missing path fails immediately rather than
-    // after a first-run weight download.
-    args.input_path()?;
     let id = resolve_model(&args)?;
     let steps = args.steps.unwrap_or_else(|| id.default_steps());
     let batch = args.batch.unwrap_or_else(|| id.default_batch());
@@ -490,12 +566,25 @@ fn run_upscale(args: Args) -> anyhow::Result<()> {
     }
 
     let quiet = args.quiet;
-    let dtype_choice = args.dtype.unwrap_or(DtypeChoice::Bf16);
+    let device = candle_upscale::select_device()?;
+    let dtype_choice = args.dtype.unwrap_or(if device.is_cpu() {
+        DtypeChoice::F32
+    } else {
+        DtypeChoice::Bf16
+    });
     let dtype = match dtype_choice {
         DtypeChoice::F32 => candle_upscale::DType::F32,
+        DtypeChoice::Bf16 if device.is_cpu() => {
+            bail!("--dtype bf16 needs a GPU, and none was found; leave it out or pass f32")
+        }
         DtypeChoice::Bf16 => candle_upscale::DType::BF16,
     };
-    let device = candle_upscale::select_device()?;
+
+    // Everything that can be wrong with the paths shows before the weights are downloaded.
+    let format = output_format(&args.output)?;
+    let input = prepare_input(&args)?;
+    create_output_parent(&args.output)?;
+    check_writable(&args.output)?;
 
     let weights_root = resolve_weights_root(id, &args)?;
     let cfg = candle_upscale::LoadConfig {
@@ -514,7 +603,7 @@ fn run_upscale(args: Args) -> anyhow::Result<()> {
         eprintln!("  loaded in {:.1}s", t.elapsed().as_secs_f32());
     }
 
-    let (rgba, w, h) = prepare_input(&args)?;
+    let (w, h) = (input.image.width() as usize, input.image.height() as usize);
     let opts = candle_upscale::UpscaleOptions {
         steps,
         noise_level: args.noise_level,
@@ -535,7 +624,7 @@ fn run_upscale(args: Args) -> anyhow::Result<()> {
     let pb = progress_bar(quiet)?;
     let t = Instant::now();
     let (out, ow, oh) = model
-        .upscale_rgba(&rgba, w, h, &opts, SEED, &mut |p| {
+        .upscale_rgba(&input.image, w, h, &opts, SEED, &mut |p| {
             if let Some(pb) = &pb {
                 pb.set_position((p * PROGRESS_LEN as f32).round() as u64);
             }
@@ -547,17 +636,74 @@ fn run_upscale(args: Args) -> anyhow::Result<()> {
     if !quiet {
         eprintln!("  done in {:.1}s", t.elapsed().as_secs_f32());
     }
-    write_output(&args, out, ow, oh)
+    write_output(&args, format, input.icc_profile, out, ow, oh)
 }
 
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
-    use super::create_output_parent;
+    use image::codecs::jpeg::JpegEncoder;
+    use image::{DynamicImage, ImageEncoder as _, ImageFormat};
+
+    use super::{check_writable, create_output_parent, decode, encode, output_format};
 
     #[test]
     fn accepts_output_filename_without_parent() -> anyhow::Result<()> {
         create_output_parent(Path::new("output.png"))
+    }
+
+    #[test]
+    fn the_output_name_picks_png_or_jpeg() -> anyhow::Result<()> {
+        assert_eq!(output_format(Path::new("a/b.png"))?, ImageFormat::Png);
+        assert_eq!(output_format(Path::new("b.JPG"))?, ImageFormat::Jpeg);
+        assert_eq!(output_format(Path::new("b.jpeg"))?, ImageFormat::Jpeg);
+        assert!(output_format(Path::new("b.webp")).is_err());
+        assert!(output_format(Path::new("b")).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_check_of_the_output_leaves_no_file() -> anyhow::Result<()> {
+        let folder = tempfile::tempdir()?;
+        assert!(check_writable(folder.path()).is_err());
+        assert!(check_writable(&folder.path().join("x".repeat(300))).is_err());
+        let output = folder.path().join("out.png");
+        check_writable(&output)?;
+        assert!(!output.exists());
+        std::fs::write(&output, "an earlier result")?;
+        check_writable(&output)?;
+        assert_eq!(std::fs::read(&output)?, b"an earlier result");
+        Ok(())
+    }
+
+    /// A JPEG of 40x24 pixels tagged to be turned by 90 degrees, with a color profile.
+    fn phone_photo(profile: &[u8]) -> anyhow::Result<tempfile::NamedTempFile> {
+        // One TIFF directory with one entry: tag 0x0112, a short, with the value 6.
+        let exif = b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
+        let file = tempfile::Builder::new().suffix(".jpg").tempfile()?;
+        let mut encoder = JpegEncoder::new(&file);
+        encoder.set_exif_metadata(exif.to_vec())?;
+        encode(
+            &DynamicImage::new_rgb8(40, 24),
+            encoder,
+            Some(profile.to_vec()),
+        )?;
+        Ok(file)
+    }
+
+    #[test]
+    fn a_photo_is_read_upright_with_its_color_profile() -> anyhow::Result<()> {
+        let rgb = [&[0; 16][..], b"RGB ", &[0; 108]].concat();
+        let photo = phone_photo(&rgb)?;
+        let (img, profile) = decode(photo.path())?;
+        assert_eq!((img.width(), img.height()), (24, 40));
+        assert_eq!(profile, Some(rgb));
+
+        // The profile of gray pixels does not describe the RGB they become.
+        let gray = [&[0; 16][..], b"GRAY", &[0; 108]].concat();
+        let (_, profile) = decode(phone_photo(&gray)?.path())?;
+        assert_eq!(profile, None);
+        Ok(())
     }
 }
