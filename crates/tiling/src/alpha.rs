@@ -5,20 +5,22 @@
 /// `rgba` is the RGBA8 image of `width`x`height`, and `upscaled` the one `factor` times as large,
 /// whose alpha is replaced by that of `rgba`, enlarged bilinearly.
 pub fn keep_alpha(rgba: &[u8], width: usize, height: usize, factor: usize, upscaled: &mut [u8]) {
-    let alpha = |x: usize, y: usize| f32::from(rgba[(y * width + x) * 4 + 3]);
-    // The two pixels of the image that pixel `i` of the upscaled one lies between, and how far it is
-    // from the first.
+    let alpha = |x: usize, y: usize| usize::from(rgba[(y * width + x) * 4 + 3]);
+    // The two pixels of the image that pixel `i` of the upscaled one lies between, and the weight of
+    // the second out of `whole`.
+    let whole = 2 * factor;
     let between = |i: usize, length: usize| {
-        let position = ((i as f32 + 0.5) / factor as f32 - 0.5).max(0.0);
-        let first = position as usize;
-        (first, (first + 1).min(length - 1), position - first as f32)
+        let position = (2 * i + 1).saturating_sub(factor);
+        let first = position / whole;
+        (first, (first + 1).min(length - 1), position % whole)
     };
     for (y, row) in upscaled.chunks_exact_mut(width * factor * 4).enumerate() {
         let (top, bottom, down) = between(y, height);
         for (x, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let (left, right, across) = between(x, width);
-            let mix = |y: usize| alpha(left, y) * (1.0 - across) + alpha(right, y) * across;
-            pixel[3] = (mix(top) * (1.0 - down) + mix(bottom) * down + 0.5) as u8;
+            let mix = |y: usize| alpha(left, y) * (whole - across) + alpha(right, y) * across;
+            let sum = mix(top) * (whole - down) + mix(bottom) * down;
+            pixel[3] = ((sum + whole * whole / 2) / (whole * whole)) as u8;
         }
     }
 }

@@ -285,7 +285,7 @@ impl UpscaleModel for Tvt {
         opts: &UpscaleOptions,
         _seed: u64,
         on_progress: &mut dyn FnMut(f32),
-    ) -> Result<(Vec<u8>, usize, usize)> {
+    ) -> Result<Vec<u8>> {
         // RGBA8 -> planar RGB [0,1], then bicubic ×4 to the HR conditioning image.
         let hw = width * height;
         let mut rgb = vec![0f32; 3 * hw];
@@ -311,7 +311,7 @@ impl UpscaleModel for Tvt {
             }
             out[i * 4 + 3] = 255;
         }
-        Ok((out, ww, hh))
+        Ok(out)
     }
 }
 
@@ -345,6 +345,7 @@ mod tests {
             model.upscale_rgba(&[0; 17 * 4], 1, 17, &opts, 0, &mut |_| {})?;
         assert_eq!((width, height), (4, 17 * 4));
         assert_eq!(out.len(), width * height * 4);
+        assert!(out.iter().skip(3).step_by(4).all(|&alpha| alpha == 0));
         Ok(())
     }
 }

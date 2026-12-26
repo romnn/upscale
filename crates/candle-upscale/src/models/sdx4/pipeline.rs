@@ -160,7 +160,7 @@ impl UpscaleModel for Sdx4 {
         opts: &UpscaleOptions,
         seed: u64,
         on_progress: &mut dyn FnMut(f32),
-    ) -> Result<(Vec<u8>, usize, usize)> {
+    ) -> Result<Vec<u8>> {
         let (ow, oh) = (width * SCALE, height * SCALE);
         let mut canvas = Canvas::new(ow, oh);
         let tiles = tiling::tiles(width, height, opts.tile, opts.overlap);
@@ -196,7 +196,7 @@ impl UpscaleModel for Sdx4 {
             }
         }
 
-        Ok((canvas.finish(), ow, oh))
+        Ok(canvas.finish())
     }
 }
 
@@ -228,6 +228,7 @@ mod tests {
         let (out, width, height) = model.upscale_rgba(&[0; 9 * 4], 1, 9, &opts, 0, &mut |_| {})?;
         assert_eq!((width, height), (4, 9 * 4));
         assert_eq!(out.len(), width * height * 4);
+        assert!(out.iter().skip(3).step_by(4).all(|&alpha| alpha == 0));
         Ok(())
     }
 }

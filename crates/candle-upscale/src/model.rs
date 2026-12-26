@@ -39,9 +39,9 @@ pub trait UpscaleModel {
     /// The fixed integer upscale factor this model produces (e.g. `4` for SD-x4).
     fn native_scale(&self) -> usize;
 
-    /// Upscale the colors of an RGBA8 image, whose alpha the model does not know, to an opaque one.
+    /// The model's own part of [`upscale_rgba`](Self::upscale_rgba), which is the method to call.
     ///
-    /// Takes and returns what [`upscale_rgba`](Self::upscale_rgba) does.
+    /// Takes the same image, whose length is right, and returns its colors at the full size, opaque.
     ///
     /// # Errors
     /// Fails if a tensor operation fails.
@@ -53,7 +53,7 @@ pub trait UpscaleModel {
         opts: &UpscaleOptions,
         seed: u64,
         on_progress: &mut dyn FnMut(f32),
-    ) -> Result<(Vec<u8>, usize, usize)>;
+    ) -> Result<Vec<u8>>;
 
     /// Upscale an RGBA8 image by [`native_scale`](Self::native_scale), its transparency included.
     ///
@@ -79,10 +79,10 @@ pub trait UpscaleModel {
                 rgba.len()
             )));
         }
-        let (mut out, out_width, out_height) =
-            self.upscale_colors(rgba, width, height, opts, seed, on_progress)?;
-        tiling::keep_alpha(rgba, width, height, self.native_scale(), &mut out);
-        Ok((out, out_width, out_height))
+        let scale = self.native_scale();
+        let mut out = self.upscale_colors(rgba, width, height, opts, seed, on_progress)?;
+        tiling::keep_alpha(rgba, width, height, scale, &mut out);
+        Ok((out, width * scale, height * scale))
     }
 }
 
