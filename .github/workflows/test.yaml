@@ -45,9 +45,12 @@ jobs:
             - uses: Swatinem/rust-cache@v2
               with:
                   cache-on-failure: true
-            # The native crates only: the CUDA combinations of the candle crates need a GPU to
-            # run on, which the hosted runners lack. The lint job still builds them.
             - name: Test
-              run: task test
+              run: task test -- -p sd-upscale -p candle-upscale
+            # On Linux the CLI always links CUDA, which the hosted runners lack.
+            # The lint job still builds it there.
+            - name: Test the CLI
+              if: runner.os != 'Linux'
+              run: task test -- -p cli
             - name: Doc-tests
               run: task test:doc
