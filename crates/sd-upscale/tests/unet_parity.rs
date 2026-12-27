@@ -3,7 +3,7 @@
 //!
 //!     cargo test -p sd-upscale --features wgpu --test unet_parity -- --nocapture
 //!
-//! Requires the pretrained UNet (`SD_X4_UNET`, or the default HF cache path).
+//! Requires the pretrained UNet in the folder `SD_X4_MODELS` names.
 
 #![allow(
     clippy::unwrap_used,
@@ -12,6 +12,7 @@
     reason = "test/example code fails loudly by design"
 )]
 mod common;
+mod weights;
 
 use common::{rel_l2, tensor_from, test_device};
 use safetensors::SafeTensors;
@@ -19,17 +20,6 @@ use sd_upscale::unet::{
     ResnetBlockTemb, TimestepEmbedding, Transformer2D, Unet, class_embed_lookup, class_embedding,
 };
 use sd_upscale::weights::{load_submodule, load_unet};
-
-fn unet_path() -> String {
-    std::env::var("SD_X4_UNET").unwrap_or_else(|_| {
-        let home = std::env::var("HOME").unwrap();
-        format!(
-            "{home}/dev/upscale-experiments/cache/hf/models--stabilityai--\
-             stable-diffusion-x4-upscaler/snapshots/\
-             572c99286543a273bfd17fac263db5a77be12c4c/unet/diffusion_pytorch_model.safetensors"
-        )
-    })
-}
 
 fn fixtures() -> Vec<u8> {
     std::fs::read(concat!(
@@ -50,7 +40,7 @@ fn time_embedding_matches() {
     let device = test_device();
     let bytes = fixtures();
     let st = SafeTensors::deserialize(&bytes).unwrap();
-    let path = unet_path();
+    let path = weights::path("unet.safetensors");
 
     let te = TimestepEmbedding::new(256, 1024, &device);
     let te = load_submodule(te, &path, "time_embedding.").expect("load time_embedding");
@@ -66,7 +56,7 @@ fn class_embedding_matches() {
     let device = test_device();
     let bytes = fixtures();
     let st = SafeTensors::deserialize(&bytes).unwrap();
-    let path = unet_path();
+    let path = weights::path("unet.safetensors");
 
     let ce = class_embedding(1000, 1024, &device);
     let ce = load_submodule(ce, &path, "class_embedding.").expect("load class_embedding");
@@ -81,7 +71,7 @@ fn resnet0_matches() {
     let device = test_device();
     let bytes = fixtures();
     let st = SafeTensors::deserialize(&bytes).unwrap();
-    let path = unet_path();
+    let path = weights::path("unet.safetensors");
 
     let resnet = ResnetBlockTemb::new(256, 256, 1024, &device);
     let resnet = load_submodule(resnet, &path, "down_blocks.0.resnets.0.").expect("load resnet0");
@@ -101,7 +91,7 @@ fn transformer2d_matches() {
     let device = test_device();
     let bytes = fixtures();
     let st = SafeTensors::deserialize(&bytes).unwrap();
-    let path = unet_path();
+    let path = weights::path("unet.safetensors");
 
     // down_blocks.1 operates at 512 channels; only_cross_attention = true.
     let tf = Transformer2D::new(512, 1, true, &device);
@@ -120,7 +110,7 @@ fn full_unet_matches() {
     let device = test_device();
     let bytes = fixtures();
     let st = SafeTensors::deserialize(&bytes).unwrap();
-    let path = unet_path();
+    let path = weights::path("unet.safetensors");
 
     let unet: Unet = load_unet(&path, false, &device).expect("load unet");
 

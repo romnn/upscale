@@ -6,7 +6,10 @@
 //! works on real image bytes — not just on parity fixtures.
 //!
 //!     cargo run --release -p sd-upscale --features wgpu --example upscale -- \
-//!         [input.png] [out.png] [crop] [steps] [noise_level]
+//!         <input.png> [out.png] [crop] [steps] [noise_level]
+//!
+//! `SD_X4_MODELS` names the folder with `unet.safetensors` and `vae.safetensors`, or with
+//! `unet.fp16.safetensors` and `vae.fp16.safetensors` for `SD_FP16=1`.
 
 #![allow(
     clippy::unwrap_used,
@@ -19,15 +22,9 @@ use sd_upscale::pipeline::{UpscaleOptions, Upscaler};
 use std::ops::ControlFlow;
 use std::time::Instant;
 
-const SNAP: &str = "dev/upscale-experiments/cache/hf/models--stabilityai--\
-stable-diffusion-x4-upscaler/snapshots/572c99286543a273bfd17fac263db5a77be12c4c";
-
 fn main() {
     let mut args = std::env::args().skip(1);
-    let home = std::env::var("HOME").unwrap();
-    let input = args
-        .next()
-        .unwrap_or_else(|| format!("{home}/dev/upscale-experiments/input/upscale_me.png"));
+    let input = args.next().expect("name the image to upscale");
     let out_path = args.next().unwrap_or_else(|| "upscaled.png".to_string());
     let crop: u32 = args.next().and_then(|s| s.parse().ok()).unwrap_or(64);
     let steps: usize = args.next().and_then(|s| s.parse().ok()).unwrap_or(15);
@@ -51,14 +48,9 @@ fn main() {
         }
     );
     let t = Instant::now();
-    let unet_bytes = std::fs::read(format!(
-        "{home}/{SNAP}/unet/diffusion_pytorch_model.{suffix}"
-    ))
-    .expect("read unet");
-    let vae_bytes = std::fs::read(format!(
-        "{home}/{SNAP}/vae/diffusion_pytorch_model.{suffix}"
-    ))
-    .expect("read vae");
+    let models = std::env::var("SD_X4_MODELS").expect("set SD_X4_MODELS, as the README says");
+    let unet_bytes = std::fs::read(format!("{models}/unet.{suffix}")).expect("read unet");
+    let vae_bytes = std::fs::read(format!("{models}/vae.{suffix}")).expect("read vae");
     let embed_bytes = include_bytes!("../assets/empty_prompt_embed.safetensors");
     let up =
         Upscaler::load_full(unet_bytes, vae_bytes, embed_bytes, half, device).expect("load_full");

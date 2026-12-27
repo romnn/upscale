@@ -4,7 +4,8 @@
 //!
 //!     cargo test -p sd-upscale --features wgpu --test pipeline_parity -- --nocapture
 //!
-//! Requires the pretrained UNet + VAE and `python/dump_pipeline_fixture.py`.
+//! Requires the pretrained UNet and VAE in the folder `SD_X4_MODELS` names, and
+//! `python/dump_pipeline_fixture.py`.
 
 #![allow(
     clippy::unwrap_used,
@@ -13,6 +14,7 @@
     reason = "test/example code fails loudly by design"
 )]
 mod common;
+mod weights;
 
 use common::{rel_l2, tensor_from, test_device};
 use safetensors::SafeTensors;
@@ -21,17 +23,6 @@ use sd_upscale::weights::{load_unet, load_vae_decoder};
 
 const NOISE_LEVEL: i64 = 20;
 const NUM_STEPS: usize = 3;
-
-fn model_path(subfolder: &str, env: &str) -> String {
-    std::env::var(env).unwrap_or_else(|_| {
-        let home = std::env::var("HOME").unwrap();
-        format!(
-            "{home}/dev/upscale-experiments/cache/hf/models--stabilityai--\
-             stable-diffusion-x4-upscaler/snapshots/\
-             572c99286543a273bfd17fac263db5a77be12c4c/{subfolder}/diffusion_pytorch_model.safetensors"
-        )
-    })
-}
 
 #[ignore = "requires local model weights/fixtures + GPU; run with: cargo test --features wgpu -- --include-ignored"]
 #[test]
@@ -45,8 +36,9 @@ fn pipeline_matches_diffusers() {
     .expect("run python/dump_pipeline_fixture.py first");
     let st = SafeTensors::deserialize(&bytes).unwrap();
 
-    let unet = load_unet(&model_path("unet", "SD_X4_UNET"), false, &device).expect("load unet");
-    let vae = load_vae_decoder(&model_path("vae", "SD_X4_VAE"), false, &device).expect("load vae");
+    let unet = load_unet(&weights::path("unet.safetensors"), false, &device).expect("load unet");
+    let vae =
+        load_vae_decoder(&weights::path("vae.safetensors"), false, &device).expect("load vae");
     let embed = tensor_from::<3>(&st, "prompt_embeds", &device);
     let up = Upscaler::new(unet, vae, embed, device.clone());
 

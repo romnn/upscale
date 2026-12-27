@@ -26,10 +26,8 @@ pub struct WeightFile {
 }
 
 /// SD-x4 upscaler weights, from the `stabilityai/stable-diffusion-x4-upscaler`
-/// diffusers repo. These are the fp32 files the dev default (`crates/web/models`)
-/// symlinks to, so a fetched cache reproduces its output byte-for-byte. The
-/// dests match [`sdx4::load`](crate::models::sdx4)'s `unet.safetensors` /
-/// `vae.safetensors`.
+/// diffusers repo, in fp32. The dests match [`sdx4::load`](crate::models::sdx4)'s
+/// `unet.safetensors` / `vae.safetensors`.
 const SDX4: &[WeightFile] = &[
     WeightFile {
         url: "https://huggingface.co/stabilityai/stable-diffusion-x4-upscaler/resolve/572c99286543a273bfd17fac263db5a77be12c4c/unet/diffusion_pytorch_model.safetensors",

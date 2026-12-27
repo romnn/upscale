@@ -7,6 +7,8 @@
 //! not in the random draw. Writes `burn.png` next to the shared inputs.
 //!
 //!     cargo run --release -p sd-upscale --features cuda --example parity_burn -- <out_dir>
+//!
+//! `SD_X4_MODELS` names the folder with `unet.safetensors` and `vae.safetensors`.
 
 #![allow(
     clippy::unwrap_used,
@@ -33,7 +35,6 @@ fn read_f32(path: &Path) -> Vec<f32> {
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let home = std::env::var("HOME").unwrap();
     let out_dir = args.next().unwrap_or_else(|| ".".to_string());
     let out = Path::new(&out_dir);
 
@@ -54,7 +55,7 @@ fn main() {
     let lrn = read_f32(&out.join("lrn.bin"));
 
     let device = Device::cuda(0);
-    let models = format!("{home}/dev/upscale/crates/web/models");
+    let models = std::env::var("SD_X4_MODELS").expect("set SD_X4_MODELS, as the README says");
     eprintln!("loading models (f32)…");
     let t = Instant::now();
     let unet_bytes = std::fs::read(format!("{models}/unet.safetensors")).expect("unet");

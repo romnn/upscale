@@ -6,9 +6,7 @@ fed the identical tensors and checked against `final_latents` and `output`. Also
 emits the empty-prompt CLIP embedding the browser pipeline ships (no text encoder
 in-browser).
 
-    HF_HOME=~/dev/upscale-experiments/cache/hf \
-    ~/dev/upscale-experiments/05-comfyui-diffusion/.venv/bin/python \
-    crates/sd-upscale/python/dump_pipeline_fixture.py
+    python crates/sd-upscale/python/dump_pipeline_fixture.py
 """
 
 from pathlib import Path
