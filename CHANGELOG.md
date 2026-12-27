@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **The browser app downloads the model by itself,** from a fixed revision on Hugging Face, and uses it
+  only when its SHA-256 is right. It needed a local file server, and kept a damaged file in its cache.
 - **The browser app ends a run when another image is chosen or "Stop" is pressed.** The old result
   appeared beside the new image. It refuses images whose result cannot be shown, with more than
   4096x4096 pixels or 16,383 on one side, shows the number of tiles before a run, and says so when it

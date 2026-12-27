@@ -8217,6 +8217,7 @@ dependencies = [
  "leptos",
  "log",
  "sd-upscale",
+ "sha2",
  "tiling",
  "wasm-bindgen",
  "wasm-bindgen-futures",

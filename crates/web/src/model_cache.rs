@@ -1,20 +1,64 @@
 //! Model weight download with the browser Cache Storage API.
 //!
-//! On first load, streams the response body (reporting byte progress as it
-//! goes) and stores an unread clone of the response in `caches`. On later
-//! loads, serves straight from that cache with no network request. Bumping
-//! [`CACHE_NAME`] busts the cache (old entries just become unreachable and
-//! get evicted by the browser under storage pressure — we don't bother
-//! explicitly deleting them, this is a dev tool, not a production PWA).
+//! On first load, streams the response body, reports the progress and computes the digest as it
+//! goes, and stores an unread clone of the response in `caches`. On later loads, serves straight
+//! from that cache with no network request.
 
+use sha2::{Digest as _, Sha256};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{AbortSignal, Cache, CacheStorage, RequestInit, Response};
 
-/// Bump this when the model files served at the configured URL change
-/// incompatibly, so stale bytes under the old key are simply orphaned rather
-/// than being (wrongly) served to a build that expects something else.
-pub const CACHE_NAME: &str = "sd-x4-v1";
+/// The browser's cache that holds the weights, each under its address at Hugging Face.
+const CACHE_NAME: &str = "sd-x4-v1";
+
+/// The repository of the weights at Hugging Face, at the revision this app was made for.
+const REPOSITORY: &str = "https://huggingface.co/stabilityai/stable-diffusion-x4-upscaler/resolve/572c99286543a273bfd17fac263db5a77be12c4c";
+
+/// The weights of the model in one precision.
+pub struct ModelWeights {
+    pub unet: WeightFile,
+    pub vae: WeightFile,
+    pub half: bool,
+}
+
+/// A file of weights.
+pub struct WeightFile {
+    /// Its path in the repository.
+    path: &'static str,
+    /// Its name under a base URL of the user's own.
+    name: &'static str,
+    /// The SHA-256 of its content, in lowercase hex.
+    sha256: &'static str,
+}
+
+pub static FP32: ModelWeights = ModelWeights {
+    unet: WeightFile {
+        path: "unet/diffusion_pytorch_model.safetensors",
+        name: "unet.safetensors",
+        sha256: "b6dc05aaae1ba43c230612932492a81e431126582481fd6c7d94c6b15f9ce584",
+    },
+    vae: WeightFile {
+        path: "vae/diffusion_pytorch_model.safetensors",
+        name: "vae.safetensors",
+        sha256: "33478c297ec29218100f8ee86007b3ab4c2701896d5ca5c9e3a84fc29f678183",
+    },
+    half: false,
+};
+
+pub static FP16: ModelWeights = ModelWeights {
+    unet: WeightFile {
+        path: "unet/diffusion_pytorch_model.fp16.safetensors",
+        name: "unet.fp16.safetensors",
+        sha256: "473c61882010d657c0c3aa27f62ee85d4b8cd3b40a4877b19a05d05bb4df20bb",
+    },
+    vae: WeightFile {
+        path: "vae/diffusion_pytorch_model.fp16.safetensors",
+        name: "vae.fp16.safetensors",
+        sha256: "68e6ec66e1d85ad6f5d017b1489626b36677522cdb568191ef9d5a2ee1df308d",
+    },
+    half: true,
+};
 
 #[derive(Clone, Debug)]
 pub enum ModelStatus {
@@ -30,43 +74,6 @@ fn js_err(e: JsValue) -> String {
         .unwrap_or_else(|| "unknown JS error".to_string())
 }
 
-/// Cheap structural sniff for a safetensors file. The format is an 8-byte
-/// little-endian header length `n`, immediately followed by `n` bytes of JSON
-/// metadata — so byte 8 is always `{`, and `n` must fit inside the file.
-///
-/// A wrong "download" — an HTML error page, a directory listing, a git-LFS
-/// pointer, a truncated body — fails at least one of these checks. Rejecting it
-/// here, rather than handing it to the parser, both prevents a poisoned cache
-/// entry and turns the parser's cryptic `HeaderTooLarge` into an actionable
-/// error naming the URL.
-fn looks_like_safetensors(bytes: &[u8]) -> bool {
-    let Some(prefix) = bytes.get(0..8) else {
-        return false;
-    };
-    let mut len_bytes = [0u8; 8];
-    len_bytes.copy_from_slice(prefix);
-    let header_len = u64::from_le_bytes(len_bytes) as usize;
-    // The header must be non-empty JSON that fits within the remaining bytes.
-    header_len >= 2 && header_len <= bytes.len() - 8 && bytes.get(8) == Some(&b'{')
-}
-
-/// Render the leading bytes of a bad response for an error message, so the user
-/// can recognize e.g. an HTML page (`<!DOCTYPE ...`) or a plain-text 404.
-fn describe_head(bytes: &[u8]) -> String {
-    let head = &bytes[..bytes.len().min(32)];
-    let printable: String = head
-        .iter()
-        .map(|&b| {
-            if (0x20..0x7f).contains(&b) {
-                b as char
-            } else {
-                '.'
-            }
-        })
-        .collect();
-    format!("{} bytes, starts with {printable:?}", bytes.len())
-}
-
 async fn open_cache() -> Result<Cache, String> {
     let window = web_sys::window().ok_or("no window")?;
     let caches: CacheStorage = window.caches().map_err(js_err)?;
@@ -78,18 +85,24 @@ async fn open_cache() -> Result<Cache, String> {
         .map_err(|_| "caches.open() did not resolve to a Cache".to_string())
 }
 
-/// Fetch `url`'s bytes, preferring the Cache Storage API entry if present.
+/// Loads the weights of `file` from the browser's cache, or else from `base_url`, which is empty for
+/// Hugging Face, and caches them.
+///
+/// Weights are cached and returned only when their digest is right.
 /// `on_status` is called throughout so the caller can drive a progress UI, and ends the download with
 /// an error of its own. `signal` aborts the request, also while the server sends nothing.
-pub async fn load_model_bytes<E: From<String>>(
-    url: &str,
+pub async fn load_weights<E: From<String>>(
+    file: &WeightFile,
+    base_url: &str,
     signal: &AbortSignal,
     on_status: impl Fn(ModelStatus) -> Result<(), E>,
 ) -> Result<Vec<u8>, E> {
     on_status(ModelStatus::CheckingCache)?;
     let cache = open_cache().await?;
+    // The content is the same from either address, so it is cached under one.
+    let pinned = format!("{REPOSITORY}/{}", file.path);
 
-    let matched = JsFuture::from(cache.match_with_str(url))
+    let matched = JsFuture::from(cache.match_with_str(&pinned))
         .await
         .map_err(js_err)?;
     if !matched.is_undefined() {
@@ -99,37 +112,26 @@ pub async fn load_model_bytes<E: From<String>>(
         let buf = JsFuture::from(resp.array_buffer().map_err(js_err)?)
             .await
             .map_err(js_err)?;
-        let bytes = js_sys::Uint8Array::new(&buf).to_vec();
-        if looks_like_safetensors(&bytes) {
-            on_status(ModelStatus::Ready)?;
-            return Ok(bytes);
-        }
-        // A poisoned entry — an earlier misconfigured run cached a 200 response
-        // whose body was not the model (e.g. a dev-server SPA `index.html`
-        // fallback or a wrong-root 404 page). Evict it and fall through to a
-        // fresh download so the cache self-heals instead of serving these bytes
-        // forever (the parser would otherwise fail with `HeaderTooLarge`).
-        web_sys::console::warn_1(
-            &format!(
-                "evicting stale cache entry for {url}: not a safetensors file ({})",
-                describe_head(&bytes)
-            )
-            .into(),
-        );
-        let _ = JsFuture::from(cache.delete_with_str(url)).await;
+        on_status(ModelStatus::Ready)?;
+        return Ok(js_sys::Uint8Array::new(&buf).to_vec());
     }
 
+    let url = if base_url.is_empty() {
+        pinned.clone()
+    } else {
+        format!("{}/{}", base_url.trim_end_matches('/'), file.name)
+    };
     let window = web_sys::window().ok_or_else(|| "no window".to_string())?;
     let options = RequestInit::new();
     options.set_signal(Some(signal));
-    let resp_val = JsFuture::from(window.fetch_with_str_and_init(url, &options))
+    let resp_val = JsFuture::from(window.fetch_with_str_and_init(&url, &options))
         .await
         .map_err(|err| format!("{}: {url}", js_err(err)))?;
     let resp: Response = resp_val
         .dyn_into()
         .map_err(|_| "fetch() did not resolve to a Response".to_string())?;
     if !resp.ok() {
-        return Err(format!("failed to download model: HTTP {} ({url})", resp.status()).into());
+        return Err(format!("HTTP {}: {url}", resp.status()).into());
     }
 
     let total = resp
@@ -155,6 +157,7 @@ pub async fn load_model_bytes<E: From<String>>(
 
     let mut received: u64 = 0;
     let mut bytes: Vec<u8> = Vec::with_capacity(total.unwrap_or(0) as usize);
+    let mut digest = Sha256::new();
     loop {
         let chunk_result = JsFuture::from(reader.read()).await.map_err(js_err)?;
         let done = js_sys::Reflect::get(&chunk_result, &"done".into())
@@ -167,19 +170,18 @@ pub async fn load_model_bytes<E: From<String>>(
         let value = js_sys::Reflect::get(&chunk_result, &"value".into()).map_err(js_err)?;
         let chunk = js_sys::Uint8Array::new(&value).to_vec();
         received += chunk.len() as u64;
+        digest.update(&chunk);
         bytes.extend_from_slice(&chunk);
         on_status(ModelStatus::Downloading { received, total })?;
     }
 
-    // A 200 response is not proof it's the model: a misconfigured file server or
-    // dev-server SPA fallback can return an HTML page or a 404 body with status
-    // 200. Reject it before caching so the bad bytes never get persisted, and
-    // give an error that names the URL instead of the parser's `HeaderTooLarge`.
-    if !looks_like_safetensors(&bytes) {
+    // A server can also answer with a page of its own, or a file that is cut short, under status 200.
+    let sha256 = format!("{:x}", digest.finalize());
+    if sha256 != file.sha256 {
         return Err(format!(
-            "{url} did not return a safetensors file ({}) — check the model \
-             server is serving the real weights at this URL",
-            describe_head(&bytes)
+            "the {received} bytes from {url} are not the weights this app was made for: their \
+             SHA-256 is {sha256} instead of {}",
+            file.sha256
         )
         .into());
     }
@@ -190,7 +192,7 @@ pub async fn load_model_bytes<E: From<String>>(
     // downloaded rather than failing the whole upscale — next run just
     // re-downloads instead of serving from cache.
     on_status(ModelStatus::Saving)?;
-    if let Err(e) = JsFuture::from(cache.put_with_str(url, &resp_for_cache)).await {
+    if let Err(e) = JsFuture::from(cache.put_with_str(&pinned, &resp_for_cache)).await {
         web_sys::console::warn_1(
             &format!(
                 "cache.put failed for {url} (continuing without caching): {}",
