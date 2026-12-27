@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use futures::channel::oneshot;
 use futures::future::{AbortHandle, abortable};
+use futures::lock::Mutex;
 use leptos::prelude::*;
 use sd_upscale::pipeline::{UpscaleOptions, Upscaler};
 use wasm_bindgen::JsCast;
@@ -90,8 +91,16 @@ async fn fetch_part(
     .await
 }
 
-/// The pipeline built from downloaded weights, shared across repeated upscales.
-type CachedUpscaler = StoredValue<Option<Arc<Upscaler>>>;
+/// The model on the GPU, which a run takes out for as long as it computes.
+///
+/// So the next run waits until the one before has ended with its last tile, and neither two models
+/// nor two results have to fit into memory. The downloaded bytes are not kept, for the same reason.
+type Model = Arc<Mutex<Option<LoadedModel>>>;
+
+struct LoadedModel {
+    upscaler: Upscaler,
+    half: bool,
+}
 
 #[component]
 pub fn App() -> impl IntoView {
@@ -138,22 +147,7 @@ fn Workspace() -> impl IntoView {
     let task = Task(StoredValue::new(None));
     let busy = move || status.with(Status::is_busy);
 
-    // Non-reactive cache of the built pipeline, kept across repeated "Upscale"
-    // clicks so the ~2 GB download + safetensors parse only happens once per
-    // page load. The raw model bytes are deliberately *not* retained: they're
-    // consumed by `load_full` and freed once the pipeline is built (holding them
-    // too would double peak memory past the wasm32 4 GB limit), and the browser
-    // Cache Storage already persists the download for a rebuild.
-    //
-    // A `StoredValue` (rather than a signal) because holding the constructed
-    // `Upscaler` shouldn't trigger a re-render.
-    // `Arc` so we can clone a handle out of the stored value and hold it across
-    // the `.await` of the (async) upscale.
-    let upscaler: CachedUpscaler = StoredValue::new(None);
-    // Which precision the cached pipeline was built for, so toggling fp16
-    // mid-session rebuilds with the right weights instead of reusing the wrong
-    // ones.
-    let loaded_half: StoredValue<Option<bool>, LocalStorage> = StoredValue::new_local(None);
+    let model: StoredValue<Model> = StoredValue::new(Model::default());
 
     let on_upscale = move |_| {
         let Some(src) = original.get_untracked() else {
@@ -168,18 +162,10 @@ fn Workspace() -> impl IntoView {
             ..UpscaleOptions::default()
         };
 
-        // Switching precision means the cached pipeline is for the wrong weights
-        // — drop it so it rebuilds (the browser cache keys the two precisions'
-        // URLs separately, so each downloads at most once).
-        if loaded_half.with_value(|h| *h != Some(weights.half)) {
-            upscaler.set_value(None);
-            loaded_half.set_value(Some(weights.half));
-        }
-
         result.set(None);
         status.set(Status::CheckingGpu);
         task.start(async move {
-            match run_upscale(src, &weights, opts, upscaler, status).await {
+            match run_upscale(src, &weights, opts, model.get_value(), status).await {
                 Ok(upscaled) => {
                     result.set(Some(upscaled));
                     status.set(Status::Done);
@@ -255,27 +241,28 @@ impl ModelWeights {
     }
 }
 
-/// Upscale `src` ×4, building the pipeline first unless `upscaler` caches one.
+/// Upscale `src` ×4, loading the model first unless `model` holds it.
 ///
 /// Reports its stages through `status` and returns the error message to show when a stage fails.
 async fn run_upscale(
     src: Arc<Original>,
     weights: &ModelWeights,
     opts: UpscaleOptions,
-    upscaler: CachedUpscaler,
+    model: Model,
     status: RwSignal<Status>,
 ) -> Result<Picture, String> {
     let device = gpu::gpu_device()
         .await
         .map_err(|err| format!("WebGPU init failed: {err}"))?;
 
-    // Only fetch + build when there's no cached pipeline. The fetched
-    // bytes stay in local variables and are moved into `load_full`, which
-    // consumes and frees them as it loads — so wasm never holds the raw
-    // UNet buffer and a copy at the same time.
-    let up = if let Some(up) = upscaler.get_value() {
-        up
+    let mut slot = model.lock_owned().await;
+    // A model in the other precision is freed before this one is loaded.
+    let loaded = slot.take().filter(|model| model.half == weights.half);
+    let model = if let Some(model) = loaded {
+        model
     } else {
+        // `load_full` consumes the bytes and frees them as it loads, so that they and a copy are
+        // never held at the same time.
         let unet = fetch_part(ModelPart::Unet, &weights.unet_url, status)
             .await
             .map_err(|err| format!("UNet download failed: {err}"))?;
@@ -283,11 +270,10 @@ async fn run_upscale(
             .await
             .map_err(|err| format!("VAE download failed: {err}"))?;
         status.set(Status::BuildingPipeline);
-        let up = Upscaler::load_full(unet, vae, EMPTY_PROMPT_EMBED, weights.half, device)
+        let half = weights.half;
+        let upscaler = Upscaler::load_full(unet, vae, EMPTY_PROMPT_EMBED, half, device)
             .map_err(|err| format!("failed to build pipeline: {err}"))?;
-        let up = Arc::new(up);
-        upscaler.set_value(Some(Arc::clone(&up)));
-        up
+        LoadedModel { upscaler, half }
     };
 
     status.set(Status::Running(0.0));
@@ -296,7 +282,8 @@ async fn run_upscale(
     let (sender, receiver) = oneshot::channel();
     leptos::task::spawn_local(async move {
         let (width, height) = (src.picture.width as usize, src.picture.height as usize);
-        let result = up
+        let result = model
+            .upscaler
             .upscale_rgba(&src.rgba, width, height, &opts, &mut |done| {
                 if sender.is_canceled() {
                     return ControlFlow::Break(());
@@ -305,13 +292,12 @@ async fn run_upscale(
                 ControlFlow::Continue(())
             })
             .await;
-        sender.send(result).ok();
+        *slot = Some(model);
+        if let Some(result) = result.transpose() {
+            sender.send(result).ok();
+        }
     });
-    let (rgba, ow, oh) = receiver
-        .await
-        .ok()
-        .and_then(Result::transpose)
-        .ok_or("the run ended early")??;
+    let (rgba, ow, oh) = receiver.await.map_err(|_| "the run ended early")??;
     image_io::encode_png(rgba, ow as u32, oh as u32)
         .await
         .map_err(|err| format!("failed to encode result: {err}"))

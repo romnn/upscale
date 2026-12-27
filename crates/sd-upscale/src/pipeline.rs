@@ -209,8 +209,8 @@ impl Upscaler {
 
     /// Upscale an RGBA8 image ×4, or return `None` if `on_progress` ended the run.
     ///
-    /// `on_progress` receives the part that is done, from 0 to 1, after every tile, and decides
-    /// whether the run goes on. That is the way to end one: a future dropped while it reads a tile
+    /// `on_progress` receives the part that is done, from 0 to 1, after every batch of tiles, and
+    /// decides whether the run goes on. That is the way to end one: a future dropped while it reads a tile
     /// leaves the GPU's staging buffer mapped, and the next run that gets the buffer fails.
     ///
     /// Full model: tiled diffusion. Without a UNet loaded: nearest-neighbour ×4

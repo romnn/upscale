@@ -26,8 +26,8 @@ console_error_panic_hook = "0.1"
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
-# Ends a run whose image was replaced.
-futures = { version = "0.3", default-features = false, features = ["alloc"] }
+# Ends a run whose image was replaced, and lets the next one wait for it.
+futures = { version = "0.3", default-features = false, features = ["std"] }
 
 sd-upscale = { workspace = true, features = ["wgpu"] }
 tiling = { workspace = true }

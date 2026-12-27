@@ -92,6 +92,11 @@ header p {
   display: none;
 }
 
+.crashed .dropzone,
+.crashed .panel {
+  display: none;
+}
+
 .panel {
   background: var(--panel);
   border: 1px solid var(--border);
