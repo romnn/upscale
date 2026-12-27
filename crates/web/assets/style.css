@@ -198,6 +198,12 @@ button.secondary {
   color: var(--muted);
 }
 
+.work {
+  margin-bottom: 0.6rem;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
 .status-line {
   font-size: 0.9rem;
   color: var(--muted);

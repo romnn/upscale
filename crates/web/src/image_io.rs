@@ -5,6 +5,8 @@
 //! `getImageData` for raw RGBA8. Encoding for preview/download is the
 //! reverse: RGBA8 -> `putImageData` -> `canvas.toBlob("image/png")`.
 
+use std::sync::Arc;
+
 use sd_upscale::pipeline::SCALE;
 use wasm_bindgen::{Clamped, JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
@@ -45,7 +47,7 @@ impl Drop for Picture {
 /// The image to upscale and its pixels.
 pub struct Original {
     pub picture: Picture,
-    pub rgba: Vec<u8>,
+    pub rgba: Arc<Vec<u8>>,
 }
 
 fn js_err(e: JsValue) -> String {
@@ -108,7 +110,7 @@ pub async fn decode(blob: &Blob) -> Result<Original, String> {
         .map_err(js_err)?;
     Ok(Original {
         picture: Picture::new(blob, width, height)?,
-        rgba: image_data.data().0,
+        rgba: Arc::new(image_data.data().0),
     })
 }
 
