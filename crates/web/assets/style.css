@@ -92,6 +92,11 @@ header p {
   display: none;
 }
 
+.crashed .dropzone,
+.crashed .panel {
+  display: none;
+}
+
 .panel {
   background: var(--panel);
   border: 1px solid var(--border);
@@ -190,6 +195,12 @@ button.secondary {
 .preview .meta {
   margin-top: 0.4rem;
   font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.work {
+  margin-bottom: 0.6rem;
+  font-size: 0.9rem;
   color: var(--muted);
 }
 

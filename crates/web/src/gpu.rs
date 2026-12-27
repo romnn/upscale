@@ -6,7 +6,7 @@
 //! used. On wasm that synchronous path is unavailable — requesting a WebGPU
 //! adapter/device from the browser is inherently async — so `cubecl`/`burn`
 //! panics if a wgpu op runs on a device that hasn't already been initialized
-//! with `Device::wgpu_options().init_async()`.
+//! with `Device::wgpu_options()`.
 //! [`gpu_device`] does that once, awaited, and hands every caller the same
 //! initialized device.
 
@@ -14,8 +14,10 @@ use std::cell::OnceCell;
 
 use burn::tensor::Device;
 
+use crate::crash;
+
 thread_local! {
-    // A wgpu runtime initializes once per page; a second `init_async` fails.
+    // A wgpu runtime initializes once per page; a second initialization fails.
     static DEVICE: OnceCell<Device> = const { OnceCell::new() };
 }
 
@@ -42,9 +44,13 @@ pub async fn gpu_device() -> Result<Device, String> {
     if let Some(device) = DEVICE.with(|cell| cell.get().cloned()) {
         return Ok(device);
     }
-    let device = Device::wgpu_options()
-        .init_async()
+    let (device, setup) = Device::wgpu_options()
+        .init_with_setup_async()
         .await
         .map_err(|err| err.to_string())?;
+    // The model lives on the device, and nothing can bring either back.
+    setup.device.set_device_lost_callback(|_, message| {
+        crash::show(&format!("The GPU was lost. {message}"));
+    });
     Ok(DEVICE.with(|cell| cell.get_or_init(|| device).clone()))
 }

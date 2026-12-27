@@ -1,13 +1,15 @@
+use std::ops::ControlFlow;
 use std::sync::Arc;
 
+use futures::lock::Mutex;
 use leptos::prelude::*;
 use sd_upscale::pipeline::{UpscaleOptions, Upscaler};
 use wasm_bindgen::JsCast;
-use web_sys::{DragEvent, Event, HtmlInputElement};
+use web_sys::{AbortController, AbortSignal, DragEvent, Event, HtmlInputElement};
 
-use crate::gpu;
-use crate::image_io::{self, ImageBuf};
+use crate::image_io::{self, Original, Picture};
 use crate::model_cache::{self, ModelStatus};
+use crate::{crash, gpu};
 
 const DEFAULT_MODEL_BASE_URL: &str = "/models";
 
@@ -27,12 +29,90 @@ enum ModelPart {
 enum Status {
     #[default]
     Idle,
-    CheckingGpu,
+    ReadingImage,
+    Starting,
     LoadingModel(ModelPart, ModelStatus),
     BuildingPipeline,
-    Running,
+    /// The part of the run that is done, from 0 to 1.
+    Running(f32),
     Done,
     Error(String),
+}
+
+impl Status {
+    fn is_busy(&self) -> bool {
+        matches!(
+            self,
+            Self::ReadingImage
+                | Self::Starting
+                | Self::LoadingModel(..)
+                | Self::BuildingPipeline
+                | Self::Running(_)
+        )
+    }
+}
+
+/// The one thing the page does at a time: read an image or upscale it.
+#[derive(Clone, Copy)]
+struct Work {
+    /// Ends the turn that is on.
+    turn: StoredValue<Option<AbortController>, LocalStorage>,
+    status: RwSignal<Status>,
+}
+
+impl Work {
+    /// Ends the turn that is on and begins another one with `status`.
+    fn begin(self, status: Status) -> Turn {
+        #[expect(
+            clippy::expect_used,
+            reason = "every browser with WebGPU has AbortController, whose constructor cannot fail"
+        )]
+        let turn = AbortController::new().expect("the browser has AbortController");
+        let signal = turn.signal();
+        let before = self.turn.try_update_value(|on| on.replace(turn));
+        if let Some(before) = before.flatten() {
+            before.abort();
+        }
+        self.status.set(status);
+        Turn {
+            signal,
+            status: self.status,
+        }
+    }
+}
+
+/// The right to change the page, until another turn begins or the page crashes.
+///
+/// Work whose turn is over ends itself the next time it has something to show, and its download at
+/// once. It is not dropped, because what the GPU and the browser are doing for it goes on, and uses
+/// memory, all the same.
+struct Turn {
+    /// Aborted once the turn is over.
+    signal: AbortSignal,
+    status: RwSignal<Status>,
+}
+
+impl Turn {
+    /// Shows `status`, or says that the turn is over.
+    fn show(&self, status: Status) -> Result<(), End> {
+        if self.signal.aborted() || crash::happened() {
+            return Err(End::TurnIsOver);
+        }
+        self.status.set(status);
+        Ok(())
+    }
+}
+
+/// Why work ended before it was done.
+enum End {
+    TurnIsOver,
+    Failed(String),
+}
+
+impl From<String> for End {
+    fn from(message: String) -> Self {
+        Self::Failed(message)
+    }
 }
 
 fn file_from_input(input: &HtmlInputElement) -> Option<web_sys::File> {
@@ -43,19 +123,22 @@ fn file_from_drop(ev: &DragEvent) -> Option<web_sys::File> {
     ev.data_transfer()?.files()?.get(0)
 }
 
-async fn fetch_part(
-    part: ModelPart,
-    url: &str,
-    status: RwSignal<Status>,
-) -> Result<Vec<u8>, String> {
-    model_cache::load_model_bytes(url, |s| {
-        status.set(Status::LoadingModel(part, s));
-    })
-    .await
+async fn fetch_part(part: ModelPart, url: &str, turn: &Turn) -> Result<Vec<u8>, End> {
+    let on_status = |status| turn.show(Status::LoadingModel(part, status));
+    model_cache::load_model_bytes(url, &turn.signal, on_status).await
 }
 
-/// The pipeline built from downloaded weights, shared across repeated upscales.
-type CachedUpscaler = StoredValue<Option<Arc<Upscaler>>>;
+/// The model on the GPU.
+///
+/// A run holds the lock from the first byte it loads to the last it encodes, so that never two
+/// models or two results have to fit into memory. The downloaded bytes are not kept, for the same
+/// reason.
+type Model = Arc<Mutex<Option<LoadedModel>>>;
+
+struct LoadedModel {
+    upscaler: Upscaler,
+    half: bool,
+}
 
 #[component]
 pub fn App() -> impl IntoView {
@@ -96,36 +179,26 @@ fn Workspace() -> impl IntoView {
     // on load, so inference runs in f32 on fp16-rounded weights. Off by default.
     let fp16 = RwSignal::new(false);
 
-    let original: RwSignal<Option<ImageBuf>> = RwSignal::new(None);
-    let result: RwSignal<Option<ImageBuf>> = RwSignal::new(None);
+    let original: RwSignal<Option<Original>> = RwSignal::new(None);
+    let result: RwSignal<Option<Picture>> = RwSignal::new(None);
     let status: RwSignal<Status> = RwSignal::new(Status::Idle);
-    let progress = RwSignal::new(0.0f32);
-    let busy = RwSignal::new(false);
+    let work = Work {
+        turn: StoredValue::new_local(None),
+        status,
+    };
+    let busy = move || status.with(Status::is_busy);
 
-    // Non-reactive cache of the built pipeline, kept across repeated "Upscale"
-    // clicks so the ~2 GB download + safetensors parse only happens once per
-    // page load. The raw model bytes are deliberately *not* retained: they're
-    // consumed by `load_full` and freed once the pipeline is built (holding them
-    // too would double peak memory past the wasm32 4 GB limit), and the browser
-    // Cache Storage already persists the download for a rebuild.
-    //
-    // A `StoredValue` (rather than a signal) because holding the constructed
-    // `Upscaler` shouldn't trigger a re-render.
-    // `Arc` so we can clone a handle out of the stored value and hold it across
-    // the `.await` of the (async) upscale.
-    let upscaler: CachedUpscaler = StoredValue::new(None);
-    // Which precision the cached pipeline was built for, so toggling fp16
-    // mid-session rebuilds with the right weights instead of reusing the wrong
-    // ones.
-    let loaded_half: StoredValue<Option<bool>, LocalStorage> = StoredValue::new_local(None);
+    let model: StoredValue<Model> = StoredValue::new(Model::default());
 
     let on_upscale = move |_| {
-        let Some(src) = original.get_untracked() else {
+        let image = |original: &Option<Original>| {
+            let original = original.as_ref()?;
+            let (width, height) = (original.picture.width, original.picture.height);
+            Some((Arc::clone(&original.rgba), width as usize, height as usize))
+        };
+        let Some((rgba, width, height)) = original.with_untracked(image) else {
             return;
         };
-        if busy.get_untracked() {
-            return;
-        }
         let weights = ModelWeights::at(&model_base_url.get_untracked(), fp16.get_untracked());
         let opts = UpscaleOptions {
             steps: steps.get_untracked() as usize,
@@ -135,49 +208,78 @@ fn Workspace() -> impl IntoView {
             ..UpscaleOptions::default()
         };
 
-        // Switching precision means the cached pipeline is for the wrong weights
-        // — drop it so it rebuilds (the browser cache keys the two precisions'
-        // URLs separately, so each downloads at most once).
-        if loaded_half.with_value(|h| *h != Some(weights.half)) {
-            upscaler.set_value(None);
-            loaded_half.set_value(Some(weights.half));
-        }
-
-        busy.set(true);
-        progress.set(0.0);
         result.set(None);
-        status.set(Status::CheckingGpu);
-
+        let turn = work.begin(Status::Starting);
         leptos::task::spawn_local(async move {
-            match run_upscale(&src, &weights, &opts, upscaler, status, progress).await {
-                Ok(upscaled) => {
-                    result.set(Some(upscaled));
-                    status.set(Status::Done);
-                }
-                Err(err) => status.set(Status::Error(err)),
+            let run = async {
+                let model = model.get_value();
+                let mut model = model.lock().await;
+                // Another turn may have begun while this one waited.
+                turn.show(Status::Starting)?;
+                let model = load_model(&mut model, &weights, &turn).await?;
+                let upscaled = model
+                    .upscaler
+                    .upscale_rgba(&rgba, width, height, &opts, &mut |done| {
+                        if turn.show(Status::Running(done)).is_ok() {
+                            ControlFlow::Continue(())
+                        } else {
+                            ControlFlow::Break(())
+                        }
+                    })
+                    .await?;
+                let Some((rgba, width, height)) = upscaled else {
+                    return Err(End::TurnIsOver);
+                };
+                let picture = image_io::encode_png(rgba, width as u32, height as u32)
+                    .await
+                    .map_err(|err| format!("failed to encode result: {err}"))?;
+                turn.show(Status::Done)?;
+                result.set(Some(picture));
+                Ok(())
+            };
+            if let Err(End::Failed(err)) = run.await {
+                turn.show(Status::Error(err)).ok();
             }
-            busy.set(false);
         });
+    };
+    let progress = move || match status.get() {
+        Status::Running(done) => done,
+        _ => 0.0,
+    };
+    let on_stop = move |_| {
+        work.begin(Status::Idle);
     };
 
     view! {
         <ModelSettings model_base_url=model_base_url fp16=fp16 />
-        <Dropzone original=original result=result status=status />
+        <Dropzone original=original result=result work=work />
         <div class="panel">
             <Sliders steps=steps noise_level=noise_level />
 
-            <button
-                disabled=move || original.get().is_none() || busy.get()
-                on:click=on_upscale
-            >
-                {move || if busy.get() { "Upscaling..." } else { "Upscale 4x" }}
-            </button>
+            // The work a run would be.
+            {move || original.with(|img| img.as_ref().filter(|_| !busy()).map(|img| {
+                let options = UpscaleOptions::default();
+                let (width, height) = (img.picture.width as usize, img.picture.height as usize);
+                let tiles = tiling::tiles(width, height, options.tile, options.overlap).len();
+                let tiles = if tiles == 1 { "1 tile".to_string() } else { format!("{tiles} tiles") };
+                view! { <div class="work">{format!("{tiles}, {} steps each", steps.get())}</div> }
+            }))}
 
-            <StatusLine status=status progress=progress />
+            {move || if busy() {
+                view! { <button on:click=on_stop>"Stop"</button> }.into_any()
+            } else {
+                view! {
+                    <button disabled=move || original.with(Option::is_none) on:click=on_upscale>
+                        "Upscale 4x"
+                    </button>
+                }.into_any()
+            }}
 
-            {move || busy.get().then(|| view! {
+            <StatusLine status=status />
+
+            {move || busy().then(|| view! {
                 <div class="progress-track">
-                    <div class="progress-fill" style:width=move || format!("{}%", progress.get() * 100.0)></div>
+                    <div class="progress-fill" style:width=move || format!("{}%", progress() * 100.0)></div>
                 </div>
             })}
         </div>
@@ -207,64 +309,28 @@ impl ModelWeights {
     }
 }
 
-/// Upscale `src` ×4, building the pipeline first unless `upscaler` caches one.
-///
-/// Reports its stages through `status` and the denoising progress through
-/// `progress`, and returns the error message to show when a stage fails.
-async fn run_upscale(
-    src: &ImageBuf,
+/// Loads the model into `slot`, unless it is there already.
+async fn load_model<'a>(
+    slot: &'a mut Option<LoadedModel>,
     weights: &ModelWeights,
-    opts: &UpscaleOptions,
-    upscaler: CachedUpscaler,
-    status: RwSignal<Status>,
-    progress: RwSignal<f32>,
-) -> Result<ImageBuf, String> {
+    turn: &Turn,
+) -> Result<&'a LoadedModel, End> {
+    // A model in the other precision is freed first.
+    if let Some(model) = slot.take().filter(|model| model.half == weights.half) {
+        return Ok(slot.insert(model));
+    }
     let device = gpu::gpu_device()
         .await
         .map_err(|err| format!("WebGPU init failed: {err}"))?;
-
-    // Only fetch + build when there's no cached pipeline. The fetched
-    // bytes stay in local variables and are moved into `load_full`, which
-    // consumes and frees them as it loads — so wasm never holds the raw
-    // UNet buffer and a copy at the same time.
-    let up = if let Some(up) = upscaler.get_value() {
-        up
-    } else {
-        let unet = fetch_part(ModelPart::Unet, &weights.unet_url, status)
-            .await
-            .map_err(|err| format!("UNet download failed: {err}"))?;
-        let vae = fetch_part(ModelPart::Vae, &weights.vae_url, status)
-            .await
-            .map_err(|err| format!("VAE download failed: {err}"))?;
-        status.set(Status::BuildingPipeline);
-        let up = Upscaler::load_full(unet, vae, EMPTY_PROMPT_EMBED, weights.half, device)
-            .map_err(|err| format!("failed to build pipeline: {err}"))?;
-        let up = Arc::new(up);
-        upscaler.set_value(Some(Arc::clone(&up)));
-        up
-    };
-
-    status.set(Status::Running);
-    let (rgba, ow, oh) = up
-        .upscale_rgba(
-            &src.rgba,
-            src.width as usize,
-            src.height as usize,
-            opts,
-            &mut |p| {
-                progress.set(p);
-            },
-        )
-        .await
-        .map_err(|err| format!("upscale failed: {err}"))?;
-    let data_url = image_io::rgba_to_data_url(&rgba, ow as u32, oh as u32)
-        .map_err(|err| format!("failed to encode result: {err}"))?;
-    Ok(ImageBuf {
-        rgba,
-        width: ow as u32,
-        height: oh as u32,
-        data_url,
-    })
+    // `load_full` consumes the bytes and frees them as it loads, so that they and a copy are never
+    // held at the same time.
+    let unet = fetch_part(ModelPart::Unet, &weights.unet_url, turn).await?;
+    let vae = fetch_part(ModelPart::Vae, &weights.vae_url, turn).await?;
+    turn.show(Status::BuildingPipeline)?;
+    let half = weights.half;
+    let upscaler = Upscaler::load_full(unet, vae, EMPTY_PROMPT_EMBED, half, device)
+        .map_err(|err| format!("failed to build pipeline: {err}"))?;
+    Ok(slot.insert(LoadedModel { upscaler, half }))
 }
 
 #[component]
@@ -297,21 +363,26 @@ fn ModelSettings(model_base_url: RwSignal<String>, fp16: RwSignal<bool>) -> impl
 /// The file picker and drop target that decodes a chosen image into `original`.
 #[component]
 fn Dropzone(
-    original: RwSignal<Option<ImageBuf>>,
-    result: RwSignal<Option<ImageBuf>>,
-    status: RwSignal<Status>,
+    original: RwSignal<Option<Original>>,
+    result: RwSignal<Option<Picture>>,
+    work: Work,
 ) -> impl IntoView {
     let dragover = RwSignal::new(false);
 
     let load_file = move |file: web_sys::File| {
-        status.set(Status::Idle);
+        let turn = work.begin(Status::ReadingImage);
         leptos::task::spawn_local(async move {
-            match image_io::decode_blob_to_rgba(&file).await {
-                Ok(buf) => {
-                    original.set(Some(buf));
-                    result.set(None);
+            match image_io::decode(&file).await {
+                Ok(img) => {
+                    if turn.show(Status::Idle).is_ok() {
+                        original.set(Some(img));
+                        result.set(None);
+                    }
                 }
-                Err(e) => status.set(Status::Error(format!("failed to decode image: {e}"))),
+                // The images on the page stay.
+                Err(err) => {
+                    turn.show(Status::Error(err)).ok();
+                }
             }
         });
     };
@@ -353,9 +424,10 @@ fn Dropzone(
             on:drop=on_drop
         >
             <input type="file" accept="image/*" on:change=on_file_input />
-            {move || match original.get() {
-                Some(_) => "Drop a new image here or click to replace it.",
-                None => "Drop an image here, or click to choose a file.",
+            {move || if original.with(Option::is_some) {
+                "Drop a new image here or click to replace it."
+            } else {
+                "Drop an image here, or click to choose a file."
             }}
         </label>
     }
@@ -400,10 +472,11 @@ fn Sliders(steps: RwSignal<u32>, noise_level: RwSignal<i64>) -> impl IntoView {
 }
 
 #[component]
-fn StatusLine(status: RwSignal<Status>, progress: RwSignal<f32>) -> impl IntoView {
+fn StatusLine(status: RwSignal<Status>) -> impl IntoView {
     let status_line = move || match status.get() {
         Status::Idle => String::new(),
-        Status::CheckingGpu => "Initializing WebGPU device...".to_string(),
+        Status::ReadingImage => "Reading the image...".to_string(),
+        Status::Starting => "Starting...".to_string(),
         Status::LoadingModel(part, model_status) => {
             let label = match part {
                 ModelPart::Unet => "UNet",
@@ -425,7 +498,7 @@ fn StatusLine(status: RwSignal<Status>, progress: RwSignal<f32>) -> impl IntoVie
             }
         }
         Status::BuildingPipeline => "Building pipeline from downloaded weights...".to_string(),
-        Status::Running => format!("Upscaling... {:.0}%", progress.get() * 100.0),
+        Status::Running(done) => format!("Upscaling... {:.0}%", done * 100.0),
         Status::Done => "Done.".to_string(),
         Status::Error(e) => format!("Error: {e}"),
     };
@@ -441,33 +514,33 @@ fn StatusLine(status: RwSignal<Status>, progress: RwSignal<f32>) -> impl IntoVie
 
 #[component]
 fn Previews(
-    original: RwSignal<Option<ImageBuf>>,
-    result: RwSignal<Option<ImageBuf>>,
+    original: RwSignal<Option<Original>>,
+    result: RwSignal<Option<Picture>>,
 ) -> impl IntoView {
     view! {
         <div class="previews">
-            {move || original.get().map(|img| view! {
+            {move || original.with(|original| original.as_ref().map(|img| view! {
                 <div class="preview">
                     <h3>"Original"</h3>
-                    <img src=img.data_url.clone() alt="original" />
-                    <div class="meta">{format!("{} x {}", img.width, img.height)}</div>
+                    <img src=img.picture.url() alt="original" />
+                    <div class="meta">{format!("{} x {}", img.picture.width, img.picture.height)}</div>
                 </div>
-            })}
-            {move || result.get().map(|img| view! {
+            }))}
+            {move || result.with(|result| result.as_ref().map(|img| view! {
                 <div class="preview">
                     <h3>"Upscaled (4x)"</h3>
-                    <img src=img.data_url.clone() alt="upscaled result" />
+                    <img src=img.url() alt="upscaled result" />
                     <div class="meta">{format!("{} x {}", img.width, img.height)}</div>
                     <br/>
                     <a
                         class="download-btn"
-                        href=img.data_url.clone()
+                        href=img.url()
                         download="upscaled-4x.png"
                     >
                         "Download PNG"
                     </a>
                 </div>
-            })}
+            }))}
         </div>
     }
 }

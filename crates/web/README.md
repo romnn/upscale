@@ -138,7 +138,7 @@ crates/web/
     ├── main.rs         # mounts <App/> to <body>
     ├── app.rs           # the whole UI: upload, controls, progress, previews
     ├── gpu.rs            # navigator.gpu check + one-time async wgpu device init
-    ├── image_io.rs        # File/Blob -> RGBA8 via canvas; RGBA8 -> PNG data URL
+    ├── image_io.rs        # File/Blob -> RGBA8 via canvas; RGBA8 -> PNG file
     └── model_cache.rs      # fetch-with-progress + Cache Storage API
 ```
 
@@ -162,13 +162,3 @@ a while on a large image — acceptable for this MVP per the project roadmap;
 the progress bar reflects whatever `on_progress` calls happen during that
 call (one update per tile) rather than animating smoothly frame-by-frame or
 step-by-step within a tile.
-
-## Status vs. the pipeline
-
-The UI targets the stable `Upscaler`/`UpscaleOptions` API in
-`crates/sd-upscale/src/pipeline.rs`: `Upscaler::load_full(unet_bytes,
-vae_bytes, embed_bytes, device)` builds the real tiled-diffusion pipeline,
-and `upscale_rgba`'s signature hasn't changed since before the UNet/scheduler
-landed — see the parent `ROADMAP.md`. `Upscaler::from_safetensors_bytes`
-(VAE-only, nearest-neighbour-x4 fallback) still exists upstream but this
-frontend doesn't use it now that the full pipeline is available.

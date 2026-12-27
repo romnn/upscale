@@ -9,7 +9,7 @@
 
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{Cache, CacheStorage, Response};
+use web_sys::{AbortSignal, Cache, CacheStorage, RequestInit, Response};
 
 /// Bump this when the model files served at the configured URL change
 /// incompatibly, so stale bytes under the old key are simply orphaned rather
@@ -79,12 +79,14 @@ async fn open_cache() -> Result<Cache, String> {
 }
 
 /// Fetch `url`'s bytes, preferring the Cache Storage API entry if present.
-/// `on_status` is called throughout so the caller can drive a progress UI.
-pub async fn load_model_bytes(
+/// `on_status` is called throughout so the caller can drive a progress UI, and ends the download with
+/// an error of its own. `signal` aborts the request, also while the server sends nothing.
+pub async fn load_model_bytes<E: From<String>>(
     url: &str,
-    on_status: impl Fn(ModelStatus),
-) -> Result<Vec<u8>, String> {
-    on_status(ModelStatus::CheckingCache);
+    signal: &AbortSignal,
+    on_status: impl Fn(ModelStatus) -> Result<(), E>,
+) -> Result<Vec<u8>, E> {
+    on_status(ModelStatus::CheckingCache)?;
     let cache = open_cache().await?;
 
     let matched = JsFuture::from(cache.match_with_str(url))
@@ -99,7 +101,7 @@ pub async fn load_model_bytes(
             .map_err(js_err)?;
         let bytes = js_sys::Uint8Array::new(&buf).to_vec();
         if looks_like_safetensors(&bytes) {
-            on_status(ModelStatus::Ready);
+            on_status(ModelStatus::Ready)?;
             return Ok(bytes);
         }
         // A poisoned entry — an earlier misconfigured run cached a 200 response
@@ -117,18 +119,17 @@ pub async fn load_model_bytes(
         let _ = JsFuture::from(cache.delete_with_str(url)).await;
     }
 
-    let window = web_sys::window().ok_or("no window")?;
-    let resp_val = JsFuture::from(window.fetch_with_str(url))
+    let window = web_sys::window().ok_or_else(|| "no window".to_string())?;
+    let options = RequestInit::new();
+    options.set_signal(Some(signal));
+    let resp_val = JsFuture::from(window.fetch_with_str_and_init(url, &options))
         .await
-        .map_err(js_err)?;
+        .map_err(|err| format!("{}: {url}", js_err(err)))?;
     let resp: Response = resp_val
         .dyn_into()
         .map_err(|_| "fetch() did not resolve to a Response".to_string())?;
     if !resp.ok() {
-        return Err(format!(
-            "failed to download model: HTTP {} ({url})",
-            resp.status()
-        ));
+        return Err(format!("failed to download model: HTTP {} ({url})", resp.status()).into());
     }
 
     let total = resp
@@ -143,8 +144,10 @@ pub async fn load_model_bytes(
     // progress, one untouched copy we hand to `cache.put` below.
     let resp_for_cache = resp.clone().map_err(js_err)?;
 
-    on_status(ModelStatus::Downloading { received: 0, total });
-    let body = resp.body().ok_or("response has no body")?;
+    on_status(ModelStatus::Downloading { received: 0, total })?;
+    let body = resp
+        .body()
+        .ok_or_else(|| "response has no body".to_string())?;
     let reader = body
         .get_reader()
         .dyn_into::<web_sys::ReadableStreamDefaultReader>()
@@ -165,7 +168,7 @@ pub async fn load_model_bytes(
         let chunk = js_sys::Uint8Array::new(&value).to_vec();
         received += chunk.len() as u64;
         bytes.extend_from_slice(&chunk);
-        on_status(ModelStatus::Downloading { received, total });
+        on_status(ModelStatus::Downloading { received, total })?;
     }
 
     // A 200 response is not proof it's the model: a misconfigured file server or
@@ -177,7 +180,8 @@ pub async fn load_model_bytes(
             "{url} did not return a safetensors file ({}) — check the model \
              server is serving the real weights at this URL",
             describe_head(&bytes)
-        ));
+        )
+        .into());
     }
 
     // Caching is an optimization, not a requirement: some browsers reject a
@@ -185,7 +189,7 @@ pub async fn load_model_bytes(
     // with ample disk. If it fails, warn and carry on with the bytes we already
     // downloaded rather than failing the whole upscale — next run just
     // re-downloads instead of serving from cache.
-    on_status(ModelStatus::Saving);
+    on_status(ModelStatus::Saving)?;
     if let Err(e) = JsFuture::from(cache.put_with_str(url, &resp_for_cache)).await {
         web_sys::console::warn_1(
             &format!(
@@ -196,6 +200,6 @@ pub async fn load_model_bytes(
         );
     }
 
-    on_status(ModelStatus::Ready);
+    on_status(ModelStatus::Ready)?;
     Ok(bytes)
 }
