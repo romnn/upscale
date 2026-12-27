@@ -4,9 +4,7 @@ Produces a single safetensors file of named f32 tensors that the burn parity
 tests load and compare against, stage by stage (post_quant->conv_in->mid->
 up0->up1->up2->norm_out->output). Run inside the diffusers venv:
 
-    HF_HOME=~/dev/upscale-experiments/cache/hf \
-    ~/dev/upscale-experiments/05-comfyui-diffusion/.venv/bin/python \
-    crates/sd-upscale/python/dump_vae_fixture.py
+    python crates/sd-upscale/python/dump_vae_fixture.py
 """
 
 import os

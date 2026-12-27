@@ -8,6 +8,8 @@
 //!
 //!     cargo run --release -p candle-upscale --example parity_candle -- \
 //!         <input.png> <out_dir> <crop> <scale 2|4> <steps> <noise> <seed>
+//!
+//! `SD_X4_MODELS` names the folder with `unet.safetensors` and `vae.safetensors`.
 
 #![allow(
     clippy::unwrap_used,
@@ -32,10 +34,7 @@ fn write_f32(path: &Path, data: &[f32]) {
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let home = std::env::var("HOME").unwrap();
-    let input = args
-        .next()
-        .unwrap_or_else(|| format!("{home}/dev/upscale-experiments/input/upscale_me.png"));
+    let input = args.next().expect("name the image to upscale");
     let out_dir = args.next().unwrap_or_else(|| ".".to_string());
     let crop: u32 = args.next().and_then(|s| s.parse().ok()).unwrap_or(128);
     let scale: u32 = args.next().and_then(|s| s.parse().ok()).unwrap_or(2);
@@ -45,7 +44,7 @@ fn main() {
     let out = Path::new(&out_dir);
     std::fs::create_dir_all(out).expect("mkdir out");
 
-    let models = format!("{home}/dev/upscale/crates/web/models");
+    let models = std::env::var("SD_X4_MODELS").expect("set SD_X4_MODELS, as the README says");
     let device = candle_upscale::cuda_device().expect("cuda");
     let dtype = DType::F32;
 

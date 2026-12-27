@@ -4,7 +4,7 @@
 //!     cargo test -p sd-upscale --features wgpu --test vae_parity -- --nocapture
 //!
 //! (drop `--features wgpu` for CPU, or use `--features cuda`). Requires the
-//! pretrained VAE (`SD_X4_VAE`, or the default HF cache path) and the fixtures
+//! pretrained VAE in the folder `SD_X4_MODELS` names, and the fixtures
 //! from `python/dump_vae_fixture.py`.
 
 #![allow(
@@ -14,22 +14,12 @@
     reason = "test/example code fails loudly by design"
 )]
 mod common;
+mod weights;
 
 use burn::tensor::Tensor;
 use common::{rel_l2, tensor_from, test_device};
 use safetensors::SafeTensors;
 use sd_upscale::weights::load_vae_decoder;
-
-fn vae_path() -> String {
-    std::env::var("SD_X4_VAE").unwrap_or_else(|_| {
-        let home = std::env::var("HOME").unwrap();
-        format!(
-            "{home}/dev/upscale-experiments/cache/hf/models--stabilityai--\
-             stable-diffusion-x4-upscaler/snapshots/\
-             572c99286543a273bfd17fac263db5a77be12c4c/vae/diffusion_pytorch_model.safetensors"
-        )
-    })
-}
 
 #[ignore = "requires local model weights/fixtures + GPU; run with: cargo test --features wgpu -- --include-ignored"]
 #[test]
@@ -43,12 +33,8 @@ fn vae_decoder_matches_diffusers() {
     .expect("run python/dump_vae_fixture.py first");
     let st = SafeTensors::deserialize(&fixture_bytes).unwrap();
 
-    let path = vae_path();
-    assert!(
-        std::path::Path::new(&path).exists(),
-        "VAE weights not found at {path}; set SD_X4_VAE"
-    );
-    let vae = load_vae_decoder(&path, false, &device).expect("load vae");
+    let vae =
+        load_vae_decoder(&weights::path("vae.safetensors"), false, &device).expect("load vae");
 
     let z = tensor_from::<4>(&st, "decode_input", &device);
     let trace = vae.forward_trace(z);

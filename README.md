@@ -49,11 +49,14 @@ crates/web/          Leptos + WASM frontend, wgpu inference, Cache-API model cac
 ## Run the parity tests (on the GPU)
 
 ```bash
+export SD_X4_MODELS=…   # the folder with the weights, see below
 cargo test -p sd-upscale --features wgpu -- --include-ignored   # ~150× faster than CPU
 # or --features cuda, or omit for CPU (slow)
 ```
-Needs the model cached locally (the tests default to the HF cache path; override
-with `SD_X4_UNET` / `SD_X4_VAE`) and the fixtures (`python/dump_*_fixture.py`).
+`SD_X4_MODELS` is a folder with `unet.safetensors` and `vae.safetensors`. The CLI downloads
+them on its first run, to `models/sdx4/<key>/` in the folder that `sd-upscale cache dir`
+prints. The fixtures come from `python/dump_*_fixture.py`, run in an environment with
+`diffusers`. The example below uses the same folder.
 
 ## Native end-to-end (real image → PNG, on wgpu)
 

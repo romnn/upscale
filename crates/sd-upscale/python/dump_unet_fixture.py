@@ -5,9 +5,7 @@ Fixed small inputs + per-stage hooks give the burn UNet port a parity ladder
 final). Resolves the `attention_head_dim` heads-vs-dim ambiguity by construction:
 whichever burn reshape reproduces `out_attn0` is the correct one.
 
-    HF_HOME=~/dev/upscale-experiments/cache/hf \
-    ~/dev/upscale-experiments/05-comfyui-diffusion/.venv/bin/python \
-    crates/sd-upscale/python/dump_unet_fixture.py
+    python crates/sd-upscale/python/dump_unet_fixture.py
 """
 
 from pathlib import Path

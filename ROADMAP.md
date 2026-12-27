@@ -118,9 +118,7 @@ Top level: `conv_in` (7→256, 3×3) · `time_embedding` (Linear 256→1024, sil
 
 ```bash
 # regenerate VAE golden fixtures (in the diffusers venv)
-HF_HOME=~/dev/upscale-experiments/cache/hf \
-  ~/dev/upscale-experiments/05-comfyui-diffusion/.venv/bin/python \
-  crates/sd-upscale/python/dump_vae_fixture.py
+python crates/sd-upscale/python/dump_vae_fixture.py
 
 # CPU parity test
 cargo test -p sd-upscale --test vae_parity -- --nocapture
