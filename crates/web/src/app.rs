@@ -8,10 +8,8 @@ use wasm_bindgen::JsCast;
 use web_sys::{AbortController, AbortSignal, DragEvent, Event, HtmlInputElement};
 
 use crate::image_io::{self, Original, Picture};
-use crate::model_cache::{self, ModelStatus};
+use crate::model_cache::{self, ModelStatus, ModelWeights, WeightFile};
 use crate::{crash, gpu};
-
-const DEFAULT_MODEL_BASE_URL: &str = "/models";
 
 /// Precomputed empty-prompt CLIP embedding (`[1, 77, 1024]`, ~315 KB) is small
 /// and fixed for this model release, so unlike the multi-hundred-MB UNet/VAE
@@ -123,9 +121,14 @@ fn file_from_drop(ev: &DragEvent) -> Option<web_sys::File> {
     ev.data_transfer()?.files()?.get(0)
 }
 
-async fn fetch_part(part: ModelPart, url: &str, turn: &Turn) -> Result<Vec<u8>, End> {
+async fn fetch_part(
+    part: ModelPart,
+    file: &WeightFile,
+    base_url: &str,
+    turn: &Turn,
+) -> Result<Vec<u8>, End> {
     let on_status = |status| turn.show(Status::LoadingModel(part, status));
-    model_cache::load_model_bytes(url, &turn.signal, on_status).await
+    model_cache::load_weights(file, base_url, &turn.signal, on_status).await
 }
 
 /// The model on the GPU.
@@ -172,7 +175,7 @@ pub fn App() -> impl IntoView {
 /// The upscaler itself: model settings, image input, controls and results.
 #[component]
 fn Workspace() -> impl IntoView {
-    let model_base_url = RwSignal::new(DEFAULT_MODEL_BASE_URL.to_string());
+    let model_base_url = RwSignal::new(String::new());
     let steps = RwSignal::new(20u32);
     let noise_level = RwSignal::new(20i64);
     // Opt-in fp16 weights: ~1 GB download instead of ~2 GB, up-converted to f32
@@ -199,7 +202,12 @@ fn Workspace() -> impl IntoView {
         let Some((rgba, width, height)) = original.with_untracked(image) else {
             return;
         };
-        let weights = ModelWeights::at(&model_base_url.get_untracked(), fp16.get_untracked());
+        let weights = if fp16.get_untracked() {
+            &model_cache::FP16
+        } else {
+            &model_cache::FP32
+        };
+        let base_url = model_base_url.get_untracked();
         let opts = UpscaleOptions {
             steps: steps.get_untracked() as usize,
             noise_level: noise_level.get_untracked(),
@@ -216,7 +224,7 @@ fn Workspace() -> impl IntoView {
                 let mut model = model.lock().await;
                 // Another turn may have begun while this one waited.
                 turn.show(Status::Starting)?;
-                let model = load_model(&mut model, &weights, &turn).await?;
+                let model = load_model(&mut model, weights, &base_url, &turn).await?;
                 let upscaled = model
                     .upscaler
                     .upscale_rgba(&rgba, width, height, &opts, &mut |done| {
@@ -287,32 +295,11 @@ fn Workspace() -> impl IntoView {
     }
 }
 
-/// Where the UNet and VAE weights of one precision are served.
-struct ModelWeights {
-    unet_url: String,
-    vae_url: String,
-    half: bool,
-}
-
-impl ModelWeights {
-    fn at(base: &str, half: bool) -> Self {
-        let suffix = if half {
-            "fp16.safetensors"
-        } else {
-            "safetensors"
-        };
-        Self {
-            unet_url: format!("{base}/unet.{suffix}"),
-            vae_url: format!("{base}/vae.{suffix}"),
-            half,
-        }
-    }
-}
-
 /// Loads the model into `slot`, unless it is there already.
 async fn load_model<'a>(
     slot: &'a mut Option<LoadedModel>,
     weights: &ModelWeights,
+    base_url: &str,
     turn: &Turn,
 ) -> Result<&'a LoadedModel, End> {
     // A model in the other precision is freed first.
@@ -324,8 +311,8 @@ async fn load_model<'a>(
         .map_err(|err| format!("WebGPU init failed: {err}"))?;
     // `load_full` consumes the bytes and frees them as it loads, so that they and a copy are never
     // held at the same time.
-    let unet = fetch_part(ModelPart::Unet, &weights.unet_url, turn).await?;
-    let vae = fetch_part(ModelPart::Vae, &weights.vae_url, turn).await?;
+    let unet = fetch_part(ModelPart::Unet, &weights.unet, base_url, turn).await?;
+    let vae = fetch_part(ModelPart::Vae, &weights.vae, base_url, turn).await?;
     turn.show(Status::BuildingPipeline)?;
     let half = weights.half;
     let upscaler = Upscaler::load_full(unet, vae, EMPTY_PROMPT_EMBED, half, device)
@@ -338,7 +325,7 @@ fn ModelSettings(model_base_url: RwSignal<String>, fp16: RwSignal<bool>) -> impl
     view! {
         <div class="panel model-url">
             <div class="field">
-                <label for="model-url">"Model base URL (expects " <code>"unet.safetensors"</code> " and " <code>"vae.safetensors"</code> " under it — plus " <code>".fp16.safetensors"</code> " variants if fp16 is checked)"</label>
+                <label for="model-url">"Address of your own folder with the weights, or empty for Hugging Face"</label>
                 <input
                     id="model-url"
                     type="text"

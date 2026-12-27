@@ -66,8 +66,7 @@ cargo run --release -p sd-upscale --features wgpu --example upscale -- \
 
 ```bash
 cd crates/web
-python3 -m http.server 8787        # terminal 1: serve the model weights (see README)
-trunk serve --open                 # terminal 2
+trunk serve --open
 ```
 Requires a WebGPU browser (Chrome/Edge 113+). First load downloads and caches the
 model; everything then runs on-device. See `crates/web/README.md` for details.
