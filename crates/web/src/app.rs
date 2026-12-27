@@ -5,7 +5,7 @@ use futures::lock::Mutex;
 use leptos::prelude::*;
 use sd_upscale::pipeline::{UpscaleOptions, Upscaler};
 use wasm_bindgen::JsCast;
-use web_sys::{DragEvent, Event, HtmlInputElement};
+use web_sys::{AbortController, AbortSignal, DragEvent, Event, HtmlInputElement};
 
 use crate::image_io::{self, Original, Picture};
 use crate::model_cache::{self, ModelStatus};
@@ -55,40 +55,50 @@ impl Status {
 /// The one thing the page does at a time: read an image or upscale it.
 #[derive(Clone, Copy)]
 struct Work {
-    /// The number of the turn that is on.
-    turn: StoredValue<u32>,
+    /// Ends the turn that is on.
+    turn: StoredValue<Option<AbortController>, LocalStorage>,
     status: RwSignal<Status>,
 }
 
 impl Work {
     /// Ends the turn that is on and begins another one with `status`.
     fn begin(self, status: Status) -> Turn {
-        self.turn.update_value(|turn| *turn += 1);
+        #[expect(
+            clippy::expect_used,
+            reason = "every browser with WebGPU has AbortController, whose constructor cannot fail"
+        )]
+        let turn = AbortController::new().expect("the browser has AbortController");
+        let signal = turn.signal();
+        let before = self.turn.try_update_value(|on| on.replace(turn));
+        if let Some(before) = before.flatten() {
+            before.abort();
+        }
         self.status.set(status);
         Turn {
-            work: self,
-            number: self.turn.get_value(),
+            signal,
+            status: self.status,
         }
     }
 }
 
 /// The right to change the page, until another turn begins or the page crashes.
 ///
-/// Work whose turn is over ends itself the next time it has something to show. It is not dropped,
-/// because what the GPU and the browser are doing for it goes on, and uses memory, all the same.
-#[derive(Clone, Copy)]
+/// Work whose turn is over ends itself the next time it has something to show, and its download at
+/// once. It is not dropped, because what the GPU and the browser are doing for it goes on, and uses
+/// memory, all the same.
 struct Turn {
-    work: Work,
-    number: u32,
+    /// Aborted once the turn is over.
+    signal: AbortSignal,
+    status: RwSignal<Status>,
 }
 
 impl Turn {
     /// Shows `status`, or says that the turn is over.
-    fn show(self, status: Status) -> Result<(), End> {
-        if self.work.turn.get_value() != self.number || crash::happened() {
+    fn show(&self, status: Status) -> Result<(), End> {
+        if self.signal.aborted() || crash::happened() {
             return Err(End::TurnIsOver);
         }
-        self.work.status.set(status);
+        self.status.set(status);
         Ok(())
     }
 }
@@ -113,8 +123,9 @@ fn file_from_drop(ev: &DragEvent) -> Option<web_sys::File> {
     ev.data_transfer()?.files()?.get(0)
 }
 
-async fn fetch_part(part: ModelPart, url: &str, turn: Turn) -> Result<Vec<u8>, End> {
-    model_cache::load_model_bytes(url, |s| turn.show(Status::LoadingModel(part, s))).await
+async fn fetch_part(part: ModelPart, url: &str, turn: &Turn) -> Result<Vec<u8>, End> {
+    let on_status = |status| turn.show(Status::LoadingModel(part, status));
+    model_cache::load_model_bytes(url, &turn.signal, on_status).await
 }
 
 /// The model on the GPU.
@@ -172,7 +183,7 @@ fn Workspace() -> impl IntoView {
     let result: RwSignal<Option<Picture>> = RwSignal::new(None);
     let status: RwSignal<Status> = RwSignal::new(Status::Idle);
     let work = Work {
-        turn: StoredValue::new(0),
+        turn: StoredValue::new_local(None),
         status,
     };
     let busy = move || status.with(Status::is_busy);
@@ -205,7 +216,7 @@ fn Workspace() -> impl IntoView {
                 let mut model = model.lock().await;
                 // Another turn may have begun while this one waited.
                 turn.show(Status::Starting)?;
-                let model = load_model(&mut model, &weights, turn).await?;
+                let model = load_model(&mut model, &weights, &turn).await?;
                 let upscaled = model
                     .upscaler
                     .upscale_rgba(&rgba, width, height, &opts, &mut |done| {
@@ -302,7 +313,7 @@ impl ModelWeights {
 async fn load_model<'a>(
     slot: &'a mut Option<LoadedModel>,
     weights: &ModelWeights,
-    turn: Turn,
+    turn: &Turn,
 ) -> Result<&'a LoadedModel, End> {
     // A model in the other precision is freed first.
     if let Some(model) = slot.take().filter(|model| model.half == weights.half) {

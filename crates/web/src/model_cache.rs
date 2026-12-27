@@ -9,7 +9,7 @@
 
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{Cache, CacheStorage, Response};
+use web_sys::{AbortSignal, Cache, CacheStorage, RequestInit, Response};
 
 /// Bump this when the model files served at the configured URL change
 /// incompatibly, so stale bytes under the old key are simply orphaned rather
@@ -80,9 +80,10 @@ async fn open_cache() -> Result<Cache, String> {
 
 /// Fetch `url`'s bytes, preferring the Cache Storage API entry if present.
 /// `on_status` is called throughout so the caller can drive a progress UI, and ends the download with
-/// an error of its own.
+/// an error of its own. `signal` aborts the request, also while the server sends nothing.
 pub async fn load_model_bytes<E: From<String>>(
     url: &str,
+    signal: &AbortSignal,
     on_status: impl Fn(ModelStatus) -> Result<(), E>,
 ) -> Result<Vec<u8>, E> {
     on_status(ModelStatus::CheckingCache)?;
@@ -119,9 +120,11 @@ pub async fn load_model_bytes<E: From<String>>(
     }
 
     let window = web_sys::window().ok_or_else(|| "no window".to_string())?;
-    let resp_val = JsFuture::from(window.fetch_with_str(url))
+    let options = RequestInit::new();
+    options.set_signal(Some(signal));
+    let resp_val = JsFuture::from(window.fetch_with_str_and_init(url, &options))
         .await
-        .map_err(js_err)?;
+        .map_err(|err| format!("{}: {url}", js_err(err)))?;
     let resp: Response = resp_val
         .dyn_into()
         .map_err(|_| "fetch() did not resolve to a Response".to_string())?;
